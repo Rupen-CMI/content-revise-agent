@@ -221,7 +221,7 @@ if not defined APP_NO_BROWSER start "" "http://127.0.0.1:%APP_PORT%"
 
 echo.
 echo The app is running at http://127.0.0.1:%APP_PORT% and should have opened in your browser.
-echo When you close the browser tab the app shuts itself down a few seconds later.
+echo When you close the browser tab the app shuts itself down about 20 seconds later.
 echo Running this file again always starts a fresh copy.
 echo.
 ping -n 7 127.0.0.1 >nul

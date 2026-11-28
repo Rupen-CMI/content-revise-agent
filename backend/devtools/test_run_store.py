@@ -76,6 +76,36 @@ main._RUNS.pop(TOKEN, None)
 check("restore: the canvas editor's state comes back when the run has it",
       getattr(main._get_run(TOKEN), "canvas", None) == {"blocks": [{"id": "b1", "text": "edited"}]})
 
+# A half-way run (fact sheet confirmed, evidence searched, no draft) keeps EVERY field, not a hand-kept list of them:
+# the demand, the confirmation and the report tabs were once left out and the restored run failed at its next step.
+run.fact_sheet_confirmed = True
+run.demand = {"questions": [{"id": "Q1", "question": "How big is the market?"}]}
+run.report_tabs = {"cmi": {"report_mode": "cmi", "warnings": ["w"]}}
+run.subsegments = [{"split": "by type", "name": "Software"}]
+run.picked_markets = ["Direct Mail Retargeting Market"]
+main._persist_run(TOKEN, run)
+main._RUNS.pop(TOKEN, None)
+back = main._get_run(TOKEN)
+check("restore: a half-way run keeps its demand, confirmation, report tabs, sub-segments and picks",
+      back.fact_sheet_confirmed is True and back.demand == run.demand and back.report_tabs == run.report_tabs
+      and back.subsegments == run.subsegments and back.picked_markets == run.picked_markets)
+saved = run_store.load(TOKEN)
+check("save: the per-process fields (logger, log file, timestamps, futures, timers) are not written",
+      not (set(saved) & run_store.EXCLUDED), str(sorted(set(saved) & run_store.EXCLUDED)))
+check("save: every other RunState field is written",
+      set(saved) == {f.name for f in main.dataclasses.fields(main.RunState)} - run_store.EXCLUDED
+      if hasattr(main, "dataclasses") else set(saved) >= {"demand", "fact_sheet_confirmed", "report_tabs", "warnings"})
+
+# The TTL counts from the last use, not from the start: a run started long ago but used just now stays.
+back.created_at = time.time() - 10 * main.RUN_TTL_S
+main._get_run(TOKEN)
+main._prune_runs()
+check("prune: a run started long ago but used just now stays in memory", TOKEN in main._RUNS)
+back.last_used = time.time() - main.RUN_TTL_S - 1
+main._prune_runs()
+check("prune: a run unused for longer than the TTL leaves memory", TOKEN not in main._RUNS)
+check("prune: it comes back from disk when its token is used again", main._get_run(TOKEN).fact_sheet_confirmed is True)
+
 check("save: a traversal token is refused, nothing is written",
       main._persist_run("../x", main._RUNS[TOKEN]) is False and run_store.load("../x") is None
       and not (run_store.RUNS_DIR.parent / "x.pkl").exists())

@@ -188,7 +188,10 @@ def read_page(url: str, logger: logging.Logger) -> str:
     except Exception as e:  # LiveFetchError and anything a page can throw
         logger.info(f"[external] {url} could not be read: {e}")
         return ""
-    _PAGE_CACHE[url] = (time.time(), text)
+    now = time.time()
+    for old in [u for u, (t, _) in list(_PAGE_CACHE.items()) if now - t >= _CACHE_SECONDS]:
+        _PAGE_CACHE.pop(old, None)      # expired pages leave, so the cache holds only the last half hour's, not every page ever read
+    _PAGE_CACHE[url] = (now, text)
     return text
 
 

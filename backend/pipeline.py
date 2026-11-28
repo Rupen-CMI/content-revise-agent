@@ -2769,8 +2769,8 @@ def _identity_index(items: list[dict]) -> tuple[dict[str, list], dict[str, set[s
     named_apart = {eid: any(d for _, _, d in es) for eid, es in ents.items()}
     if len(_IDENTITY_INDEX) >= 32:
         _IDENTITY_INDEX.clear()
-    _IDENTITY_INDEX[key] = (ents, own_figs, named_apart)
-    return _IDENTITY_INDEX[key]
+    index = _IDENTITY_INDEX[key] = (ents, own_figs, named_apart)
+    return index      # never read back from the shared cache: another thread may clear it in between
 
 
 def _evidence_hits(text: str, items: list[dict]) -> dict[str, float]:

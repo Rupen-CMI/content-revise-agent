@@ -1007,7 +1007,6 @@ def _edit_region(fs: dict, which: str, raw) -> None:
 def _edit_statements(fs: dict, key: str, raw) -> None:
     prev_by_id = {e["id"]: e for e in fs.get(key) or []}
     extra = ("split", "name") if key == "segment_drivers" else ()
-    used = {e["id"] for e in raw if isinstance(e, dict) and e.get("id") in prev_by_id}
     counter = 1 + max([int(m.group(1)) for i in prev_by_id for m in [re.search(r"(\d+)$", i)] if m] or [-1])
     out: list[dict] = []
     for item in raw if isinstance(raw, list) else []:
@@ -1120,7 +1119,8 @@ def apply_editor_edits(fs: dict, edits: dict) -> dict:
     for key in HEADLINE_KEYS:
         if key in edits:
             _edit_headline(fs, key, edits[key])
-    for which, raw in (edits.get("regions") or {}).items():
+    regions = edits.get("regions")
+    for which, raw in (regions if isinstance(regions, dict) else {}).items():
         if which in ("leader", "fastest"):
             _edit_region(fs, which, raw)
     if "segments" in edits:

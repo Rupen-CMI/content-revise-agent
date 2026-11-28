@@ -53,14 +53,13 @@ import sqlite3
 import threading
 import time
 from contextlib import contextmanager, nullcontext
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
 from typing import Literal
 
-import sqlite3
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -153,26 +152,37 @@ _inflight = 0
 # browser's keepalive-fetch handling is concerned) while ordinary step calls kept working the whole
 # time, yet the watchdog still shut the server down mid-session because it only trusted the
 # heartbeat's own bookkeeping. This gives it a second, independent signal so one broken channel
-# can't take the whole safety check down with it.
+# can't take the whole safety check down with it. The heartbeat itself is NOT activity: it already has its own bookkeeping
+# (_tabs), and counting it here kept the server up for the whole _TAB_TTL_S after the last tab closed, since every heartbeat
+# and the closing beacon itself refreshed this clock.
 _last_api_activity = time.time()
+_HEARTBEAT_PATH = "/app/heartbeat"
 
 
 @app.middleware("http")
 async def _count_inflight(request, call_next):
     global _inflight, _last_api_activity
     _inflight += 1
-    _last_api_activity = time.time()
+    if request.url.path != _HEARTBEAT_PATH:
+        _last_api_activity = time.time()
     try:
         return await call_next(request)
     finally:
         _inflight -= 1
 
 
-@app.post("/app/heartbeat")
+@app.post(_HEARTBEAT_PATH)
 def heartbeat(tab: str, closing: int = 0) -> dict:
+    global _last_api_activity
     with _tabs_lock:
         if closing:
+            had_tabs = bool(_tabs)
             _tabs.pop(tab, None)
+            # The last tab said goodbye: its recent API calls must not hold the server up for another _TAB_TTL_S. Only when the
+            # heartbeat channel was demonstrably working (a tab was registered) — otherwise the API clock is the only signal
+            # that some other open tab is alive, and it stays as it is.
+            if had_tabs and not _tabs:
+                _last_api_activity = 0.0
         else:
             _tabs[tab] = time.time()
     return {"ok": True}
@@ -280,6 +290,9 @@ class RunState:
     logger: logging.Logger
     log_path: Path
     created_at: float = field(default_factory=time.time)
+    # When the run was last asked for (_get_run): RUN_TTL_S counts from here, so a run the editor is still working on never
+    # expires under them, however long ago it was started.
+    last_used: float = field(default_factory=time.time)
     # hits stays unset until Step 2 (web search) runs — and that step now only runs AFTER the
     # human confirms a market, searching for THAT market specifically rather than whichever
     # market the LLM guessed first in Step 1 (its guess and the human's pick can differ).
@@ -483,17 +496,21 @@ def _extract_longtails(market_name: str, report: reports.Report, orient: dict, l
 
 
 def _prune_runs() -> None:
+    """Drop runs unused for RUN_TTL_S (and the least recently used beyond 200). A run reached the disk at every step
+    (_persist_run), so a dropped run is restored by _get_run when its token comes back; its cost tracker is freed here."""
     now = time.time()
-    for token in [t for t, r in _RUNS.items() if now - r.created_at > RUN_TTL_S]:
-        _RUNS.pop(token, None)
-    while len(_RUNS) > 200:  # hard cap: drop the oldest
-        _RUNS.pop(min(_RUNS, key=lambda t: _RUNS[t].created_at), None)
+    dropped = [t for t, r in _RUNS.items() if now - r.last_used > RUN_TTL_S]
+    for token in dropped:
+        llm.drop_run_cost(_RUNS.pop(token).logger)
+    while len(_RUNS) > 200:  # hard cap: drop the least recently used
+        llm.drop_run_cost(_RUNS.pop(min(_RUNS, key=lambda t: _RUNS[t].last_used)).logger)
 
 
 def _persist_run(token: str, run: RunState) -> bool:
     """Save a run's saveable fields to disk (run_store), so it survives a server restart or its
-    RUN_TTL_S expiry — the canvas editor calls this after every edit. Best-effort: a failed save
-    never touches the run in memory."""
+    RUN_TTL_S expiry — called after every step that changes the run (step 1, the reports picks and
+    confirm, each /stepN, finalize) and every canvas edit. Best-effort: a failed save never touches
+    the run in memory."""
     return run_store.save(token, run)
 
 
@@ -523,6 +540,7 @@ def _get_run(token: str | None) -> RunState:
         raise HTTPException(400, "Missing run_token — start from Step 1 first.")
     run = _RUNS.get(token)
     if run is not None:
+        run.last_used = time.time()
         return run
     # Not in memory: either this server restarted, or the run outlived RUN_TTL_S. A finished run
     # was saved to disk (run_store) by /finalize and by every canvas edit, so restore it and the
@@ -581,7 +599,8 @@ def _draft_word_count(sections: list[dict] | None) -> int:
 def _emit_run_completed(run: RunState, run_token: str, status: str, started: float,
                         title: str, sections: list[dict] | None,
                         totals: dict | None = None) -> None:
-    """One telemetry run_completed for /finalize. Fire-and-forget (telemetry.send never
+    """One telemetry run_completed for /finalize; `started` is the run's own start (like run_progress), so duration_s is the
+    whole run's, not finalize's alone. Fire-and-forget (telemetry.send never
     raises or blocks); the totals snapshot must have been taken BEFORE run_cost_summary()
     popped the tracker, so it's passed in for the success path. Like run_progress it carries only
     what was spent since the previous report (llm.run_cost_delta), because the dashboard sums them."""
@@ -632,7 +651,8 @@ def _emit_progress(logger: logging.Logger, run_id: str, title: str, step: str, s
 def _reports_step(step: str):
     """Decorator for the /stepN endpoints (the run already exists): when the step returns OR raises,
     send a run_progress event with the cost it incurred. A run abandoned after step 2 is therefore on
-    the dashboard, with its real cost, instead of only appearing if /finalize is ever reached."""
+    the dashboard, with its real cost, instead of only appearing if /finalize is ever reached.
+    A step that succeeded is also saved to disk, so the run survives a restart or its RUN_TTL_S."""
     def decorate(fn):
         @functools.wraps(fn)
         def wrapper(req):
@@ -644,6 +664,8 @@ def _reports_step(step: str):
             finally:
                 token = getattr(req, "run_token", None) or ""
                 run = _RUNS.get(token)
+                if run is not None and succeeded:
+                    _persist_run(token, run)
                 if run is not None:
                     _emit_progress(run.logger, token, run.title or run.article.title or run.filename, step,
                                    run.created_at, only_if_spent=not succeeded)
@@ -1127,6 +1149,7 @@ def step1(req: Step1Request) -> dict:
         clients=client_list, client_notes=list(client_notes), warnings=[own_note] if own_note else [],
     )
     logger.info(f"STEP 1 DONE — run token {token[:8]}…, {len(candidates)} candidates")
+    _persist_run(token, _RUNS[token])
     _emit_progress(logger, token, title, "step1", started)
     return {
         "token": token,
@@ -1283,9 +1306,6 @@ def _build_reports(
         fs.update({"sources": [], "variance": [], "report_mode": "external"})
         with timer.stage("Headline figures from web"):
             filled = facts.fill_headline_from_web(fs, market, hosts, run.logger)
-        if urls and len(fs["gaps"]) < 3:
-            warnings.append("The report you chose gave no usable figures, so the agent took the market's headline figures "
-                            "from a web search instead.")
         warnings += filled
         if len(fs["gaps"]) == 3:
             raise PipelineError(" ".join(
@@ -1481,6 +1501,7 @@ def find_reports(req: FindReportsRequest) -> dict:
     # remembered on the run so GET /run/{run_token} can rehydrate the picker after a reload
     run.picked_markets = markets
     run.found_reports = candidates
+    _persist_run(req.run_token, run)
     return {"markets": markets, "reports": candidates}
 
 
@@ -1640,6 +1661,7 @@ def reports_cmi_choice(req: CmiChoiceRequest) -> dict:
     run = _get_run(req.run_token)
     link = (req.cmi_report_url or "").strip()
     run.cmi_choice = {"report_id": None if link else req.report_id, "cmi_report_url": link}
+    _persist_run(req.run_token, run)
     return run.cmi_choice
 
 
@@ -1649,6 +1671,7 @@ def reports_competitor_choice(req: CompetitorChoiceRequest) -> dict:
     link = (req.link or "").strip()
     market = "" if link else (req.market or "").strip()
     run.competitor_choice = {"market": market, "found_url": "" if link else (req.found_url or "").strip(), "link": link}
+    _persist_run(req.run_token, run)
     return run.competitor_choice
 
 
@@ -1676,6 +1699,7 @@ def reports_confirm(req: ReportsConfirmRequest) -> dict:
         raise HTTPException(400, "Your fact sheet is still empty. Press Edit and add at least one figure or fact.")
     run.fact_sheet_confirmed = True
     run.hits = run.selection = run.evidence = None      # anything searched from the earlier facts is stale
+    _persist_run(req.run_token, run)
     return _reports_payload(run)
 
 
@@ -1796,7 +1820,7 @@ def _step3_v2(run: RunState) -> dict:
         questions = demand.mark_answerability(
             [dict(q) for q in (run.demand or {}).get("questions") or []],
             run.fact_sheet, evidence_items, run.logger)
-        run.demand = {**run.demand, "questions": questions}
+        run.demand = {**(run.demand or {}), "questions": questions}
         run.plan_inputs = planning.build_inputs(
             run.report.name, run.fact_sheet, evidence_items, run.demand, run.publisher,
             clients_mod.paragraph_words(run.clients) if run.clients and config.CLIENT_REWRITE else pipeline._word_count(run.sponsor.text),
@@ -2033,7 +2057,6 @@ def _keyword_view(run: RunState, report: reports.Report, sponsor: Paragraph, tit
 
 @app.post("/finalize")
 def finalize(req: FinalizeRequest) -> dict:
-    t0 = time.time()
     run = _get_run(req.run_token)
     if not run.title or not run.sections:
         raise HTTPException(400, "No draft yet — finish Step 4 first.")
@@ -2049,7 +2072,7 @@ def finalize(req: FinalizeRequest) -> dict:
             plan=run.plan, plan_inputs=run.plan_inputs,
         )
     except (PipelineError, LLMError) as e:
-        _emit_run_completed(run, req.run_token, "error", t0, run.title or run.filename, run.sections)
+        _emit_run_completed(run, req.run_token, "error", run.created_at, run.title or run.filename, run.sections)
         llm.run_cost_summary(run.logger)  # also frees the tracker on the error path (see run_cost_totals)
         raise _pipeline_failure(run.logger, "finalize", e)
     # The run is kept alive (not popped) so the final page's "Regenerate draft" button can
@@ -2062,7 +2085,7 @@ def finalize(req: FinalizeRequest) -> dict:
     run.logger.info(f"RUN COMPLETE — {result.output_path}")
     # Telemetry (fire-and-forget, telemetry.py): the totals snapshot was taken from the tracker
     # BEFORE run_cost_summary() popped it, so the dashboard sees the same per-run numbers as the log.
-    _emit_run_completed(run, req.run_token, "ok", t0, result.title, result.sections, run_totals)
+    _emit_run_completed(run, req.run_token, "ok", run.created_at, result.title, result.sections, run_totals)
     # Every finished run is saved to disk (run_store), even if no canvas edit ever follows: that is
     # what lets the editor reopen it after a server restart or the run's in-memory TTL expiry.
     _persist_run(req.run_token, run)
@@ -2211,8 +2234,13 @@ def _canvas_call(fn, *args):
 @app.post("/canvas/suggest")
 def canvas_suggest(req: CanvasSuggestRequest) -> dict:
     run = _canvas_run(req.run_token)
-    return _canvas_call(canvas.suggest, run, req.target.model_dump(), req.start, req.end, req.quote, req.instruction,
-                        req.scope, req.retry_of, run.logger)
+    started = time.time()
+    try:
+        return _canvas_call(canvas.suggest, run, req.target.model_dump(), req.start, req.end, req.quote, req.instruction,
+                            req.scope, req.retry_of, run.logger)
+    finally:
+        # a suggestion is an LLM call: its cost reaches the dashboard like every step's (nothing is sent when none was made)
+        _emit_progress(run.logger, req.run_token, run.title or run.filename, "canvas", started, only_if_spent=True)
 
 
 @app.post("/canvas/source")

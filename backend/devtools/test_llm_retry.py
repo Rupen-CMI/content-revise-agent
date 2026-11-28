@@ -87,6 +87,46 @@ try:
 finally:
     llm.time.sleep = _real_sleep
 
+# HTTP errors: a busy (429) or failing (5xx) server is asked again; a rejected request is not; the proxy's x-should-retry wins
+from openai import APIStatusError  # noqa: E402
+
+
+def status(code: int, should_retry: str | None = None):
+    headers = {"x-should-retry": should_retry} if should_retry else {}
+    resp = httpx.Response(code, headers=headers, request=httpx.Request("POST", "http://x"))
+    return APIStatusError(f"HTTP {code}", response=resp, body=None)
+
+
+_sleeps = []
+_real_sleep, llm.time.sleep = llm.time.sleep, lambda x: _sleeps.append(x)
+try:
+    out, fake = run_with([status(429), '{"a": 3}'])
+    check("a 429 is asked again and the answer is used", out == {"a": 3} and len(fake.calls) == 2)
+    out, fake = run_with([status(503), '{"a": 4}'])
+    check("a 503 is asked again and the answer is used", out == {"a": 4} and len(fake.calls) == 2)
+    for code, hint, name in ((400, None, "a 400 (rejected request)"), (401, None, "a 401 (bad key)"),
+                             (429, "false", "a 429 the proxy marks x-should-retry: false (spent budget)")):
+        fake = FakeCompletions([status(code, hint), '{"a": 5}'])
+        real = llm._client
+        llm._client = types.SimpleNamespace(chat=types.SimpleNamespace(completions=fake))
+        try:
+            llm.chat_json("sys", "user", call_name="t", logger=LOG)
+            check(f"{name} fails at once", False)
+        except llm.LLMError:
+            check(f"{name} fails at once, not retried", len(fake.calls) == 1, str(len(fake.calls)))
+        finally:
+            llm._client = real
+    try:
+        run_with([status(502)] * 3)
+        check("three 502s in a row end in an error", False)
+    except llm.LLMError as e:
+        check("three 502s in a row end in an error", "HTTP 502" in str(e), str(e))
+finally:
+    llm.time.sleep = _real_sleep
+
+check("the SDK's own hidden retries are off (chat_json's loop is the only retry layer)", llm._client.max_retries == 0,
+      str(llm._client.max_retries))
+
 print()
 if FAILURES:
     print(f"{len(FAILURES)} FAILURE(S): {FAILURES}")

@@ -1,15 +1,17 @@
-"""On-disk store for finished runs (one pickle per run token, under ``runs/``).
+"""On-disk store for runs (one pickle per run token, under ``runs/``).
 
-A run lives in ``main._RUNS`` only: it is gone when the server restarts and it expires after
-``main.RUN_TTL_S``. A finished draft, though, is still worth editing — the canvas editor calls
-``main._persist_run`` after every edit, and ``main._get_run`` rebuilds the run from here when the
-token is no longer in memory, so an editor can reopen yesterday's run and keep working on it.
+A run lives in ``main._RUNS``: it is gone when the server restarts and it leaves memory after
+``main.RUN_TTL_S`` unused. ``main._persist_run`` saves it after every step and every canvas edit,
+and ``main._get_run`` rebuilds the run from here when the token is no longer in memory, so an editor
+can reopen yesterday's run — finished or half-way — and carry on from where it stopped.
 
-Only the fields worth keeping are written (``FIELDS``): the article, the sponsor paragraph, the
-report facts, the plan, the draft itself. The logger, its log file, background futures and timers
-are per-process and never saved.
+Every field of the run is written except the per-process ones (``EXCLUDED``): the logger, its log
+file, background futures and timers. Excluding rather than listing means a field added to RunState
+later is saved without anyone remembering to add it here (a list missed the demand, the fact sheet's
+confirmation and the report tabs, and a restored run then failed at the next step).
 """
 
+import dataclasses
 import logging
 import os
 import pickle
@@ -22,17 +24,9 @@ log = logging.getLogger("revamp.run_store")
 
 RUNS_DIR = Path(__file__).parent / "runs"
 
-# The RunState fields worth saving — everything another step (or the canvas editor) reads back,
-# minus the per-process bits: logger, log_path, created_at, claim_future, step2_timer.
-FIELDS: tuple[str, ...] = (
-    "article", "sponsor", "report", "candidates", "orient", "plan", "plan_inputs",
-    "selection", "hits", "evidence", "fact_sheet", "clients", "filename", "title",
-    "sections", "faq", "evidence_citations", "longtails", "report_mode", "report_kind",
-)
-
-# The canvas editor's state. It may not exist on RunState yet, so it is saved by name only when
-# the run actually has it (see values()).
-OPTIONAL_FIELDS: tuple[str, ...] = ("canvas",)
+# The RunState fields that belong to this process only and are never saved: the logger and its log file (a restored run
+# gets a fresh one), the timestamps (a restored run starts its TTL again), a background search's future and a step's timer.
+EXCLUDED: frozenset[str] = frozenset({"logger", "log_path", "created_at", "last_used", "claim_future", "step2_timer"})
 
 _TOKEN_RE = re.compile(r"[0-9a-f]{16,64}")
 
@@ -46,13 +40,8 @@ def _path(token: str) -> Path | None:
 
 
 def values(run) -> dict:
-    """The saveable fields present on `run` — missing ones are simply left out (defaults then
-    apply again on restore)."""
-    data = {}
-    for name in FIELDS + OPTIONAL_FIELDS:
-        if hasattr(run, name):
-            data[name] = getattr(run, name)
-    return data
+    """Every field of `run` (a dataclass) but the EXCLUDED ones; a field missing on restore simply takes its default."""
+    return {f.name: getattr(run, f.name) for f in dataclasses.fields(run) if f.name not in EXCLUDED}
 
 
 def save(token: str, run) -> bool:

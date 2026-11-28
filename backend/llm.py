@@ -24,7 +24,9 @@ def _extra_headers(base_url: str) -> dict[str, str]:
         return {}
 
 
-_client = OpenAI(base_url=LLM_BASE_URL, api_key=LLM_API_KEY, timeout=LLM_TIMEOUT_S,
+# max_retries=0: chat_json's own loop is the ONLY retry layer. The SDK's default (2 hidden retries) multiplied with it, so a
+# stalled request could take 3 x 3 x LLM_TIMEOUT_S (27 minutes at 180 s) before the step failed.
+_client = OpenAI(base_url=LLM_BASE_URL, api_key=LLM_API_KEY, timeout=LLM_TIMEOUT_S, max_retries=0,
                  default_headers=_extra_headers(LLM_BASE_URL))
 
 
@@ -171,6 +173,14 @@ def run_cost_summary(logger: logging.Logger) -> list[str]:
     return tracker.summary_lines() if tracker else ["  (no LLM calls recorded for this run)"]
 
 
+def drop_run_cost(logger: logging.Logger) -> None:
+    """Free a run's tracker without logging it (main._prune_runs: the run left memory; a restored run gets a fresh logger and
+    therefore a fresh tracker, so this one would never be read again)."""
+    run_id = _run_id_of(logger)
+    if run_id is not None:
+        _run_costs.pop(run_id, None)
+
+
 def _parse_json(text: str) -> dict:
     text = re.sub(r"^```(?:json)?\s*|\s*```$", "", (text or "").strip())
     try:
@@ -184,6 +194,15 @@ def _parse_json(text: str) -> dict:
         if isinstance(value, dict) and not text[end:].strip(" \n\r\t}]"):
             return value
         raise
+
+
+def _status_retryable(e: APIStatusError) -> bool:
+    """A busy (429) or failing (5xx) model server is worth asking again; a rejected request (400/401/402/...) is not. The usage proxy
+    says so itself in x-should-retry (it answers a spent budget with 429 and x-should-retry: false), which wins when present."""
+    hint = (getattr(getattr(e, "response", None), "headers", None) or {}).get("x-should-retry")
+    if hint in ("true", "false"):
+        return hint == "true"
+    return e.status_code == 429 or e.status_code >= 500
 
 
 def chat_json(
@@ -213,7 +232,10 @@ def chat_json(
                 continue
             raise LLMError(f"'{call_name}' call to the model timed out after {LLM_TIMEOUT_S}s, {attempt + 1} times") from e
         except APIStatusError as e:
-            logger.error(f"[{call_name}] model server returned HTTP {e.status_code}: {e}", exc_info=True)
+            logger.error(f"[{call_name}] model server returned HTTP {e.status_code} (attempt {attempt + 1}): {e}", exc_info=True)
+            if attempt < retries and _status_retryable(e):
+                time.sleep(min(5 * (attempt + 1), 15))
+                continue
             raise LLMError(f"'{call_name}' call failed: model server returned HTTP {e.status_code} ({e})") from e
         except APIConnectionError as e:
             # The connection dropped or never completed (seen: large requests to the proxy dropped after ~19 s for a few minutes, then fine
