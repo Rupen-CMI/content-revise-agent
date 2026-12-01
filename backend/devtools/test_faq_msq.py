@@ -51,7 +51,8 @@ by_id = {q["id"]: q for q in inp.questions}
 srcs = faqs.sources_for_question(by_id["Q1"], inp)
 good = "The Zzz Widget Services Market is put at USD 1.2 billion in 2025 according to the report."
 ans = faqs.strip_unsupported(by_id["Q1"], srcs, good + " It grows at 17.39% a year. Nothing is wrong here.", "no draft", LOG)
-check("strip: the supported sentence is kept and the unsupported figure sentence is dropped", ans == good, str(ans))
+# "Nothing is wrong here." is kept now: a sentence's first capitalised word alone is grammar, not a company name (2026-11-30)
+check("strip: the supported sentence is kept and the unsupported figure sentence is dropped", ans == good + " Nothing is wrong here.", str(ans))
 
 named = "Acme and Beta are established vendors here. Sprout Social also sells widgets in the market."
 ans2 = faqs.strip_unsupported(by_id["Q5"], faqs.sources_for_question(by_id["Q5"], inp), named, "no draft", LOG)
@@ -172,17 +173,18 @@ import prompts  # noqa: E402
 _fp = prompts.FAQ_MSQ_USER
 check("prompt: an answer is one or two sentences of 40 to 60 words, with no company, launch or news wording",
       "One or two sentences, 40 to 60 words in all" in _fp
-      and "No company names, product launches, dated examples or news" in _fp)
+      and "No product launches, dated examples or news" in _fp
+      and "Company names appear only when the question asks about companies and its facts list them" in _fp)
 check("prompt: the output template asks for 1-2 sentences of 40-60 words", "<1-2 sentences, 40-60 words>" in _fp)
 check("prompt: no rule asks an FAQ answer to name a non-CMI source and month", "names that source" not in _fp)
-check("prompt: the sentence-length rule is rendered for the FAQ", "average about 18 words" in _fp)
+check("prompt: the sentence-length rule is rendered for the FAQ", "Average about 18 words" in _fp)
 check("prompt: one piece of evidence appears in one answer only", "One piece of evidence, one answer" in _fp and "never carry the same fact in different words" in _fp)
 check("prompt: an answer about a loosely related fact is left empty, not filled", "loosely related" in _fp and "leave its answer empty" in _fp)
 check("prompt: no 'according to ...' and no research firm's name in an answer", 'Never write "according to Coherent Market Insights"' in _fp)
 check("prompt: every answer stands alone and opens on its subject, never a pointing word", "never opens on a pointing word" in _fp)
-check("prompt: a rate is never labelled with a word of the model's own", "double-digit-adjacent" in _fp)
+check("prompt: a rate is never labelled with a word of the model's own", "Never label a rate's pace" in _fp)
 check("planner prompt: evidence is counted per piece, not per source", "not about each source" in prompts.PLAN_USER and "assigned to exactly one section" in prompts.PLAN_USER)
-check("write prompt: one piece of evidence, one place in the whole post", "One piece of evidence, one place." in prompts.WRITE_USER)
+check("write prompt: one piece of evidence, one place in the whole post", "NO-REPEAT POLICY." in prompts.WRITE_USER and "State each listed fact once" in prompts.WRITE_USER)
 
 # ------------------------------------------------------------------ the checks: answer length
 import checks  # noqa: E402
@@ -196,6 +198,18 @@ probs = checks.v2_faq_problems([{"id": "Q6", "question": by_id["Q6"]["question"]
 check("check: an answer of three sentences is reported", any("holds 3 sentences" in p for p in probs), str(probs))
 probs = checks.v2_faq_problems([{"id": "Q6", "question": by_id["Q6"]["question"], "answer": short}], plan, inp, no_sections)
 check("check: an answer within the length band reports nothing", probs == [], str(probs))
+
+# live 2026-11-30: "Artificial intelligence is changing ..." was dropped as naming "Artificial"
+_q = {"id": "Q1", "question": "How is AI used in cell line development?"}
+_src = [{"id": "S1", "text": "AI assists clone selection in cell line development.", "detail": ""}]
+check("faq names: a sentence's first capitalised word is not a company name",
+      faqs.strip_unsupported(_q, _src, "Artificial intelligence is changing cell line development by assisting clone selection.", "", LOG)
+      == "Artificial intelligence is changing cell line development by assisting clone selection.")
+check("faq names: the spelled-out form of an acronym in the question is allowed mid-sentence",
+      faqs.strip_unsupported(_q, _src, "Cell line development now relies on Artificial Intelligence for clone selection.", "", LOG)
+      == "Cell line development now relies on Artificial Intelligence for clone selection.")
+check("faq names: a real unsupported company name mid-sentence is still dropped",
+      faqs.strip_unsupported(_q, _src, "Clone selection improves. Cell line development was advanced by Zorvex Labs.", "", LOG) == "Clone selection improves.")
 
 print()
 if test_planning.FAILURES:

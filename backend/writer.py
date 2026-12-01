@@ -39,16 +39,16 @@ import reports
 LINK_WORDS = 100        # the SOP wants the report link inside the first 100 words (200 is the hard limit the check uses)
 _DETAIL_CHARS = 300
 _SHAPES = {
-    "report_context": 'One or two paragraphs. It states every listed headline figure as its fact gives it: the market size with its year, the forecast value with its year and the growth rate with its period, then the leading and the fastest-growing region where they are listed. It says where the market is heading only as far as the listed facts show.',
-    "trends": 'A list "paragraphs" of exactly 7 plain-text entries, in this order. Entry 1: a lead-in paragraph of 25 to 40 words that names the market by its full name and states the three trends in one sentence. Then, for each of three distinct trends, two entries: first a sub-heading entry, the string "### " followed by the trend\'s heading (6 to 12 words that state what the trend changes in this market; never a bare label, never a question); then ONE paragraph of 90 to 115 words built in this order. Opening: the generic market driver behind the trend, the broader factor acting on the market, in one or two sentences (the trend\'s report driver or opportunity where one is listed). Supporting evidence: the trend\'s statistic or real-world instance specific to this market, as its fact gives it: a statistic with its figure, what it measures and its year (credited to its source only when its fact is marked "source to name"); an instance with who acted, what they did and when, naming no outlet or other source. Market impact: how the driver is changing demand, adoption, production or consumption in this market, reasoned from the facts above and adding no new fact. Each trend rests on a different driver, and no two trends share an underlying factor. A trend with no listed statistic or instance keeps the opening and the impact, built from its report facts, and adds no figure, example or source of its own. The section ends with the third trend\'s paragraph: no closing or summary paragraph, and no bullets anywhere in the section.',
-    "segmentation": 'One paragraph string: a lead-in sentence that uses the word "segmentation" or "segments", names the market in that same sentence as the thing the segmentation divides, and states that segmentation directly, with the report as its actor, saying how many segment types the report uses, in your own words, then one line starting with "\\n- " per segment type, one line for EVERY segment type listed (none left out). Each line gives one segment type and ALL of its categories, every category named, with your own connective words between the categories and never the report\'s own list wording. The section only lists the segment types and their sub-segment names: no line says which category leads, how large or fast-growing any category is, or why, and no figure, share, company or statistic appears anywhere in it (the sub-segment analysis that follows carries the leaders, shares and reasons). The lead-in does not say what the segmentation lets anyone see or do. Nothing else.',
-    "subsegment": 'Two entries in "paragraphs", each an object {{"segment": "<split>", "sub_segment": "<category>", "heading": "<heading>", "paragraph": "<text>"}}, for the two sub-segments named below, in that order (the dominant one first). "heading": a descriptive heading of 5 to 10 words that names the sub-segment and what drives it in this market (never a bare label, never a question). "paragraph": 90 to 115 words. It opens by identifying the sub-segment and, where a listed CMI report fact gives it, stating its market share with its year (a listed share marked REQUIRED is always stated, never left out) and that it leads its split (a share is taken only from a CMI report fact, never from another source). It then explains the key factors behind its dominance or growth (the buyer, the use, the shift in demand behind it), and backs them with the listed statistic or real-world instance specific to this sub-segment, as its fact gives it, with its year (a source is named only when its fact is marked "source to name"). No generic explanation that would fit any market, no statement repeated from another section, and no figure, company detail or source that no listed fact states. The section names the market\'s full name at least once, and every paragraph ties its sub-segment back to the market.',
-    "country_us": 'Prose in one or two short paragraphs, or a lead-in sentence followed by "\\n- " lines when each line rests on its own listed fact. It covers the United States and only the United States: its demand, adoption, drivers and developments as the listed facts give them, in 100 to 200 words in all. Name no other region or country anywhere in the section, not even for comparison; fewer than 100 words is a miss, so carry the U.S. picture with the listed facts plus your own analytical sentences about what it means for providers and buyers in the U.S.',
-    "us_from_report": 'Prose in one or two short paragraphs, 100 to 200 words in all, about the United States and only the United States. The listed facts are the report\'s own statements, drivers and opportunities, so the section opens with the report\'s U.S. statements where listed, then turns each driver, opportunity or leading segment into what it means for U.S. demand, adoption, buyers and providers, as inference from that fact. Put every fact in your own words, completely: a different sentence structure and different wording, never a phrase copied from the fact. A figure appears only where a listed fact states it, and no U.S. figure is ever added. Name no other region or country anywhere in the section, not even for comparison, and never say that U.S. data is missing or was not found. Where no fact is listed at all, the section is a qualitative U.S. analysis reasoned from the market itself (who buys, what drives adoption, how providers compete), with no figure. A headline figure listed here is the whole market\'s, never a U.S. figure: where one is listed it is stated as the market\'s, never as the United States\'.',
-    "na_analysis": 'Prose in one or two short paragraphs, 100 to 200 words in all, about North America: the United States and Canada. Little U.S.-only data exists for this market, so the section analyses the North American market, opening with the listed North America facts (its share, its position, its developments) and then what they mean for demand, adoption, buyers and providers in the United States and Canada. Put every fact in your own words, completely. A figure appears only where a listed fact states it; a North America figure is stated as North America\'s, never as the United States\' alone. Name no region outside North America, and never say that U.S. data is missing or was not found.',
-    "key_players": 'Two entries in "paragraphs", both prose with no bullet lines. First: a short passage that names all of the report\'s companies together in its opening sentence and says how crowded or concentrated the field is. Second: for each company that has a listed fact, one or two complete sentences naming that company and saying what it did through its own action and what that changes for buyers and for the rest of the market; a company with no listed fact appears only in the first entry\'s naming sentence and is never given a detail the facts do not supply. Every company appears inside a complete sentence that names it: no label fragment that splits a company\'s name away from its sentence, and no bullet lines for companies.',
-    "key_players_names_only": 'Two entries in "paragraphs", both prose with no bullets. First: a short passage on how crowded or concentrated the field is, naming the companies the facts name together in its opening sentence, using only what the listed facts say. Second: here no company has a listed fact in this section, so the companies stay named together in one or two complete sentences; never give a company a detail the facts do not supply.',
-    "conclusion": 'One paragraph that pulls the post together using only points already made. It contains no digits at all: it refers back to earlier numbers in words (the forecast above, the growth rate stated earlier) and puts no label of its own on the pace ("modest", "rapid", "steady", "strong"), because the figures already say it. It uses the market\'s full name once, inside a sentence about the market itself, never a sentence about the name. It restates no fact, region, segment or company from the sections above, not even in other words: it looks ahead. Its last sentence is the CMI analyst\'s view.',
+    "report_context": 'One or two paragraphs. State every listed headline figure with its COPY POLICY wording: the market size with its year, the forecast value with its year, the growth rate with its period, then the leading and fastest-growing regions where listed. Say where the market is heading only as far as the listed facts show.',
+    "trends": 'A list "paragraphs" of exactly 7 plain-text entries, in this order. Entry 1: a lead-in paragraph of 25 to 40 words that names the market by its full name and states the three trends in one sentence. Then, for each of three distinct trends, two entries: (a) a sub-heading entry, the string "### " followed by the trend\'s heading (6 to 12 words stating what the trend changes in this market; never a bare label, never a question); (b) ONE paragraph of 90 to 115 words in this order. Driver: the broader factor acting on the market, in one or two sentences (the trend\'s report driver or opportunity where listed). Evidence: the trend\'s statistic or real-world instance specific to this market. A statistic keeps its figure, what it measures and its year, and is credited to a source only when its fact is marked "source to name". An instance says who acted, what they did and when, and names no outlet. Impact: how the driver changes demand, adoption, production or consumption in this market, reasoned from the facts above with no new fact. Each trend rests on a different driver; no two share an underlying factor. A trend with no listed statistic or instance keeps its driver and impact from its report facts and adds no figure, example or source. The section ends with the third trend\'s paragraph: no closing or summary paragraph, no bullets anywhere.',
+    "segmentation": 'One paragraph string. Start with a lead-in sentence that uses the word "segmentation" or "segments", names the market in that same sentence as the thing the segmentation divides, and states with the report as its actor how many segment types the report uses, in your own words. Then add one line starting with "\\n- " for EVERY listed segment type, none left out. Each line gives one segment type and ALL of its categories, every category named, with your own connective words, never the report\'s own list wording. The section only names segment types and their categories: no line says which category leads, how large or fast-growing it is, or why, and no figure, share, company or statistic appears. The lead-in does not say what the segmentation lets anyone see or do. Write nothing else (the sub-segment analysis that follows carries the leaders, shares and reasons).',
+    "subsegment": 'Two entries in "paragraphs", each an object {{"segment": "<split>", "sub_segment": "<category>", "heading": "<heading>", "paragraph": "<text>"}}, for the two sub-segments named below, dominant one first. "heading": 5 to 10 words naming the sub-segment and what drives it in this market (never a bare label, never a question). "paragraph": 90 to 115 words. Open by identifying the sub-segment and, where a listed CMI report fact gives it, its market share with its year (a share marked REQUIRED is always stated; a share comes only from a CMI report fact) and that it leads its split. Then explain the factors behind its dominance or growth (the buyer, the use, the shift in demand), backed by the listed statistic or real-world instance for this sub-segment with its year; name a source only when its fact is marked "source to name". Add no generic explanation that would fit any market, no statement repeated from another section, and no figure, company detail or source that no listed fact states. Name the market\'s full name at least once in the section, and tie every paragraph back to the market.',
+    "country_us": 'Prose in one or two short paragraphs, or a lead-in sentence followed by "\\n- " lines when each line rests on its own listed fact. Cover the United States and only the United States: its demand, adoption, drivers and developments from the listed facts, in 100 to 200 words in all. Name no other region or country, not even for comparison. If a listed fact mentions another country, a foreign exchange or a non-U.S. company\'s deal abroad, state only its U.S. part; if it has no U.S. part, leave it out; never name a country other than the United States. Fewer than 100 words is a miss: add your own analytical sentences on what the facts mean for providers and buyers in the U.S.',
+    "us_from_report": 'Prose in one or two short paragraphs, 100 to 200 words in all, about the United States and only the United States. The listed facts are the report\'s own statements, drivers and opportunities, so the section opens with the report\'s U.S. statements where listed, then turns each driver, opportunity or leading segment into what it means for U.S. demand, adoption, buyers and providers, as inference. Restate every fact under the COPY POLICY. A figure appears only where a listed fact states it, and no U.S. figure is ever added. A headline figure listed here is the whole market\'s: state it as the market\'s, never as the United States\'. Name no other region or country, not even for comparison, and never say U.S. data is missing. If a listed fact mentions another country, a foreign exchange or a non-U.S. company\'s deal abroad, state only its U.S. part; if it has no U.S. part, leave it out; never name a country other than the United States. Where no fact is listed, write a qualitative U.S. analysis from the market itself (who buys, what drives adoption, how providers compete) with no figure.',
+    "na_analysis": 'Prose in one or two short paragraphs, 100 to 200 words in all, about North America: the United States and Canada. Little U.S.-only data exists, so open with the listed North America facts (share, position, developments), then say what they mean for demand, adoption, buyers and providers in the United States and Canada. Restate every fact under the COPY POLICY. A figure appears only where a listed fact states it, and a North America figure is stated as North America\'s, never as the United States\' alone. Name no region outside North America and never say U.S. data is missing. If a listed fact mentions a country outside North America, a foreign exchange or a non-North American company\'s deal abroad, state only its North American part; if it has none, leave it out; never name a country outside North America.',
+    "key_players": 'Two entries in "paragraphs", both prose, no bullets. First: a short passage that names all of the report\'s companies together in its opening sentence and says how crowded or concentrated the field is. Second: for each company with a listed fact, one or two complete sentences naming it, saying what it did and what that changes for buyers and the market. A company with no listed fact appears only in the first entry and gets no detail. Every company appears inside a complete sentence that names it; no label fragments, no bullets.',
+    "key_players_names_only": 'Two entries in "paragraphs", both prose, no bullets. First: a short passage on how crowded or concentrated the field is, naming the companies the facts name together in its opening sentence, using only what the listed facts say. Second: no company has a listed fact here, so name the companies together in one or two complete sentences and give no company a detail.',
+    "conclusion": 'One paragraph that pulls the post together using only points already made. It contains no digits: refer back to earlier numbers in general words, never restating them, and put no pace label on them. Use the market\'s full name once, inside a sentence about the market itself. Restate no fact, region, segment or company from earlier sections, even in other words; look ahead. The last sentence is the CMI analyst\'s view.',
 }
 
 # SOPs whose SHAPE text asks for one lead-in sentence followed by "\n- " bullet lines: the bullet lines
@@ -80,7 +80,7 @@ REQUIRED_KINDS = frozenset({"size", "forecast", "cagr", "segment_item"})     # t
 # With an outside report standing in for CMI's, no report is cited anywhere in the post, so a shape never casts "the report" as the
 # actor or the owner of a list.
 _UNLINKED_SHAPE_WORDS = (
-    ("with the report as its actor, saying how many segment types the report uses", "saying how many segment types the market is divided by"),
+    ("states with the report as its actor how many segment types the report uses", "states how many segment types the market is divided by"),
     ("never the report's own list wording", "never the source's own list wording"),
     ("all of the report's companies", "all of the market's companies"),
     ("are the report's own statements, drivers and opportunities, so the section opens with the report's U.S. statements",
@@ -135,21 +135,52 @@ def _source_to_name(item: dict) -> str:
     return name if _origin_ok(name) and outside_sources.regulatory_body(name) else ""
 
 
+def restore_caps(phrase: str, corpus: str) -> str:
+    """A keyword as the search engine stores it is lower case ("ai assisted clone selection"); the model pastes it as given. A lower-case
+    word is changed only to an all-caps acronym the corpus (the section's facts, the market's name) writes ("AI", "CHO", also inside
+    "AI-assisted") or to a mixed-case form with a capital after its first letter ("iCellOmics", "mAb", "McKinsey"). A form that is
+    merely Capitalised ("Line", "Amgen") is never applied, so ordinary words stay lower case. Checks compare keywords case-insensitively, so credit is
+    unaffected."""
+    def fix(m: re.Match) -> str:
+        w = m.group(0)
+        if not w.islower():
+            return w
+        # a capital at a sentence's start is grammar, not a proper noun: only a capital inside a sentence counts
+        forms = [m2.group(2) for m2 in re.finditer(r"(^|[.!?:]\s+|-\s+)?(?<![A-Za-z0-9])(" + re.escape(w) + r")(?![A-Za-z0-9])", corpus, re.IGNORECASE)
+                 if not (m2.group(1) is not None or m2.start(2) == 0) or m2.group(2).isupper() or m2.group(2).islower()]
+        caps = next((x for x in forms if len(x) >= 2 and x.isupper()), None)
+        if caps:
+            return caps
+        # a mixed-case brand or term ("iCellOmics", "mAb", "McKinsey"): a capital after the first letter; a merely Capitalised form never applies
+        return next((x for x in forms if not x.isupper() and any(c.isupper() for c in x[1:])), w)
+    out = re.sub(r"[A-Za-z0-9]+", fix, phrase)
+    if re.search(r"\bus\b", out) and "U.S." in corpus:
+        out = re.sub(r"\bus\b", "U.S.", out)
+    return out
+
+
+def _keyword_corpus(s: dict, inp: planning.PlanInputs, extra: str = "") -> str:
+    ids = list(s.get("facts") or []) + [f for g in (s.get("trend_groups") or []) for f in g.get("facts", [])]
+    return " ".join([inp.market_name or "", extra] + [str(inp.items[f]["text"]) for f in ids if f in inp.items])
+
+
 def _keyword_lines(s: dict, inp: planning.PlanInputs) -> str:
     """The keywords assigned to one section, as assignments only. How a keyword is used (one sentence, any order and form, no synonym,
     its slot in the sentence, one section only) is stated once in the KEYWORDS rules of the prompt; it used to be repeated in full under
-    every section, which is most of why the prompt carried 55 keyword instructions."""
+    every section, which is most of why the prompt carried 55 keyword instructions. Capitals are restored (restore_caps)."""
     lines = []
+    corpus = _keyword_corpus(s, inp)
     if s["secondary"]:
-        lines.append(f'  - REQUIRED secondary keyword: "{s["secondary"]}".')
+        lines.append(f'  - REQUIRED secondary keyword: "{restore_caps(s["secondary"], corpus)}".')
         if s["sop"] in _LIST_SHAPED:
             lines.append("  - This section is list-shaped: put the keyword's words in the LEAD-IN sentence with the market's own name; "
                          "its bullet lines are reserved for the listed facts alone.")
     if s["longtail"]:
         lt = next(x for x in inp.longtails if x["id"] == s["longtail"])
-        lines.append(f'  - REQUIRED long-tail search: "{lt["keyword"]}" (rests on {lt["fact"]}).')
+        corpus = _keyword_corpus(s, inp, str(inp.items[lt["fact"]]["text"]) if lt["fact"] in inp.items else "")
+        lines.append(f'  - REQUIRED long-tail search: "{restore_caps(lt["keyword"], corpus)}" (rests on {lt["fact"]}).')
     if s["terms"]:
-        lines.append("  - Related terms (optional): " + ", ".join(s["terms"]) + ".")
+        lines.append("  - Related terms (optional): " + ", ".join(restore_caps(t, corpus) for t in s["terms"]) + ".")
     return "\n".join(lines) or "  - No keyword is assigned to this section beyond the primary keyword."
 
 
@@ -165,22 +196,19 @@ def _analysed_segment_items(inp: planning.PlanInputs, s: dict) -> set[str]:
 def _section_block(i: int, s: dict, inp: planning.PlanInputs, points: dict[str, str]) -> str:
     msq = next((q for q in inp.questions if q["id"] == s["msq"]), None)
     rows = [f'### {i}. {s["sop"]}  |  heading: "{s["heading"]}"  |  about {s["words"]} words']
-    rows.append(f'Purpose (what the reader learns here): {s["point"] or "(the section\'s ordinary job)"}')
+    rows.append(f'Purpose (a note on what the reader learns here; never copy its words):{s["point"] or "(the section\'s ordinary job)"}')
     if msq:
-        rows.append("The heading is a question people really search. Answer it directly in the first one or two sentences (about 40 to 60 words), in precise terms, then continue with the section.")
+        rows.append("The heading is a question people search. Answer it directly in the first one or two sentences (about 40 to 60 words), then continue.")
     if s["length"] == "short" and s["sop"] != "trends":
-        rows.append("This section has few facts: state them exactly and add the analysis they support (what they mean for buyers and providers "
-                    "in this market) without adding a fact. It may land under the budget.")
+        rows.append("This section has few facts: state them, then add the analysis they support (what they mean for buyers and providers) "
+                    "without adding a fact. It may land under the budget.")
     elif s["length"] == "na_analysis":
-        rows.append("Little U.S.-only data was found for this market, so this section is a North America analysis (the United States "
-                    "and Canada), written from the North America facts listed below and what they mean for buyers and providers there. "
-                    "Rephrase every fact fully in your own words; add no figure that no listed fact states; name no region outside North America.")
+        rows.append("This section is a North America analysis (the United States and Canada) from the North America facts below and what "
+                    "they mean for buyers and providers there. Add no figure that no listed fact states; name no region outside North America.")
     elif s["length"] == "us_from_report":
-        rows.append("Little verified U.S. data was found for this market, so this section is written from the market's own facts listed below "
-                    "(its U.S. statements first, then its drivers, opportunities and leading segments), each framed as what it means for U.S. demand, "
-                    "adoption, buyers and providers. Rephrase every fact fully in your own words, with a different sentence structure and wording; "
-                    "add no U.S. figure that no listed fact states; name no other region or country (no North America, no Europe, no Asia). "
-                    "With no fact listed, reason qualitatively from the market itself and add no figure.")
+        rows.append("This section is written from the market's own facts below (U.S. statements first, then drivers, opportunities and leading "
+                    "segments), each framed as what it means for U.S. demand, adoption, buyers and providers. Add no U.S. figure that no "
+                    "listed fact states; name no other region or country. With no fact listed, reason qualitatively and add no figure.")
     named = s["sop"] in _NAMED_SOURCE_SECTIONS
     required_ids = _analysed_segment_items(inp, s) if s["sop"] == "subsegment" else set()
     stated: set[str] = set()      # the first news item of each sub-segment is stated, like each trend's first (see the trends rows below)
@@ -198,29 +226,47 @@ def _section_block(i: int, s: dict, inp: planning.PlanInputs, points: dict[str, 
         for n, g in enumerate(s["trend_groups"], 1):
             name = g["trend"] or "(the planner gave this trend no name: name it from its facts)"
             first_news = next((f for f in g["facts"] if inp.items[f]["kind"] == "evidence"), None)
-            body = "\n".join(_fact_text(inp.items[f], True, must_state=(f == first_news)) for f in g["facts"]) or "- (no listed fact: state the driver in general terms and its impact on this market, adding no figure, example or source)"
+            body = "\n".join(_fact_text(inp.items[f], True, must_state=(f == first_news)) for f in g["facts"]) or "- (no listed fact: state the driver in general terms and its impact on this market; add no figure, example or source)"
             # A trend whose facts are all the report's own (no news item survived SELECT for it) is
             # told so on its own trend line: built from the report driver, not padded with a generic
             # definition of the technology.
             head = f"Trend {n}: {name}"
             if g["facts"] and not any(inp.items[f]["kind"] == "evidence" for f in g["facts"]):
-                head += (" — This trend has no statistic or instance: its paragraph opens with the report driver as the fact gives "
-                         "it and moves to its impact on this market (who buys, uses or makes what differently, and why), adding no "
-                         "figure, example or source of its own; no generic definitions or textbook explanation of the technology.")
+                head += (" — This trend has no statistic or instance: open with the report driver, then give its impact on this market "
+                         "(who buys, uses or makes what differently, and why). Add no figure, example or source; no textbook definitions.")
             parts.append(f"{head}\n{body}")
         rows.append("Facts to use, by trend (each trend is written only from its own facts, and its sub-heading states that trend):\n" + "\n".join(parts))
+    elif s["sop"] == "subsegment" and s.get("sub_segments"):
+        picks = s["sub_segments"]
+        groups: list[list[str]] = [[] for _ in picks]
+        shared: list[str] = []
+        analysed = [_analysed_segment_items(inp, {"sub_segments": [v]}) for v in picks]
+        for f in s["facts"]:
+            it = inp.items[f]
+            k = next((n for n, v in enumerate(picks)
+                      if (it["kind"] == "evidence" and planning._about_subsegment(it, v, picks))
+                      or f in analysed[n]
+                      or planning.ev_sections.match_subsegment(it.get("text", ""), picks) == v["name"]), None)
+            (shared if k is None else groups[k]).append(f)
+
+        def rows_of(ids: list[str]) -> str:
+            return "\n".join(_fact_text(inp.items[f], named, f in required_ids, must_state=f in stated) for f in ids) or "- (no listed fact)"
+        parts = [f'Sub-segment {n}: {v["name"]} (split "{v["split"]}")\n{rows_of(groups[n - 1])}' for n, v in enumerate(picks, 1)]
+        if shared:
+            parts.append("The split as a whole (use each at most once, in one paragraph):\n" + rows_of(shared))
+        rows.append("Facts to use, by sub-segment (each sub-segment paragraph uses only its own facts; no fact appears in both paragraphs):\n"
+                    + "\n".join(parts))
     else:
         rows.append("Facts to use:\n" + ("\n".join(facts_rows) if facts_rows else "- (none)"))
     if s["sop"] == "subsegment" and s.get("sub_segments"):
         rows.append("Sub-segments to cover: " + "; ".join(f'{x["name"]} (from the split "{x["split"]}")' for x in s["sub_segments"]) + ".")
     if s["sop"] == "trends":
-        rows.append("The section keeps all three trends with one paragraph each (driver, then evidence, then market impact), however few "
-                    "facts are listed; a trend with few facts stays shorter rather than adding a fact. Each trend uses only its own listed "
-                    "facts, none used twice.")
+        rows.append("Keep all three trends, one paragraph each (driver, evidence, impact), however few facts are listed; a trend with few facts "
+                    "stays shorter. Each trend uses only its own facts, none twice.")
     if s["sop"] == "key_players" and any(it["kind"] == "evidence" and "key_players" in it["sections"] and f not in s["facts"]
                                          for f, it in inp.items.items()):
-        rows.append("A company whose development another section of the post already tells (a trend or a sub-segment) is named here "
-                    "with the other companies, by name only: this section never states that development again.")
+        rows.append("A company whose development another section tells (a trend or a sub-segment) is named here with the others, by name only; "
+                    "never restate the development.")
     rows.append("Keywords:\n" + _keyword_lines(s, inp))
     if s["snippet"]:
         rows.append(f'Guest example (optional, at most one sentence, only if it makes the point clearer): "{points[s["snippet"]]}"')
@@ -277,7 +323,7 @@ def build_write_prompt(plan: dict, inp: planning.PlanInputs, sponsor: Paragraph,
         opening_limit = f"at most {plan['intro']['own_words']} words of your own, plus the retained text"
     text = _format_write_user(plan, inp, sponsor, report, today, mode, linked, total, transition_words, transition_floor,
                               opening_shape, intro_shape, blocks, points, client_block, opening_limit)
-    return text + ("\n\n" + prompts.STYLE_ANCHORS if config.WRITE_STYLE_ANCHORS else "")
+    return text
 
 
 def _format_write_user(plan, inp, sponsor, report, today, mode, linked, total, transition_words, transition_floor,
@@ -288,7 +334,7 @@ def _format_write_user(plan, inp, sponsor, report, today, mode, linked, total, t
         intro_points="\n".join(f"  - {points[p]}" for p in plan["intro"]["points"]) or "  - (none)",
         sponsor_rule=_sponsor_rule(mode, sponsor.text), opening_shape=opening_shape,
         link_rule=(f'Write it in the lead-in paragraph, inside the first {LINK_WORDS} words of the post (in the first two sentences), exactly once as the link '
-                   f"[[CMI_LINK:{report.name}]]. This is the first time the market's name appears anywhere in the post."
+                   f"[[CMI_LINK:{report.name}]]. This is the market's first appearance in the post."
                    if linked else f'Write it in plain text in the lead-in paragraph, inside the first {LINK_WORDS} words of the post (in the first two sentences). '
                    "The opening carries no link. No report is cited anywhere in the post: never write 'CMI's report', 'the report', 'the research' "
                    "or 'according to a report' (state each fact plainly, as the market's own fact), and name no research firm."),
@@ -676,6 +722,84 @@ _READER_TAIL_RE = re.compile(
 )
 
 
+# Unnamed reporting tells ("as reported in March 2026", "reportedly", "it was reported that"): the post states the development itself.
+_MONTHS_RE = r"(?:January|February|March|April|May|June|July|August|September|October|November|December)"
+_AS_REPORTED_RE = re.compile(r"(,\s*)?\bas reported(?:\s+in\s+(?:" + _MONTHS_RE + r"\s+)?(?:19|20)\d\d)?(\s*,)?", re.IGNORECASE)
+_REPORT_TELL_RES = [re.compile(x, re.IGNORECASE) for x in (
+    r"\bit\s+was\s+reported\s+that\s+", r"\baccording\s+to\s+(?:media\s+|press\s+|industry\s+)?reports,?\s+",
+    r"\breports\s+indicate\s+that\s+", r"\breportedly,?\s+")]
+
+
+def _strip_report_tells(text: str) -> str:
+    """One line without its unnamed reporting tells; the sentence is rewritten minimally (clause dropped, capital and spacing fixed)."""
+    def as_reported(m: re.Match) -> str:
+        return "," if (m.group(1) and m.group(2)) else (" " if not m.group(1) and not m.group(2) else "")
+    out = _AS_REPORTED_RE.sub(as_reported, text)
+    for rx in _REPORT_TELL_RES:
+        out = rx.sub("", out)
+    if out == text:
+        return text
+    out = re.sub(r"[ \t]{2,}", " ", out)
+    out = re.sub(r"\s+([,.;])", r"\1", out)
+    out = re.sub(r"^((?:[-*]\s+)?)([a-z])", lambda m: m.group(1) + m.group(2).upper(), out)
+    return re.sub(r"([.!?][\"')\]]*\s+)([a-z])", lambda m: m.group(1) + m.group(2).upper(), out)
+
+
+def strip_reported_tells(sections: list[dict], logger: logging.Logger) -> list[dict]:
+    """Remove unnamed reporting tells from every section (market sections and the opening/transition): ", as reported in <Month YYYY>",
+    "as reported", "reportedly", "it was reported that", "according to reports", "reports indicate that". Each change is logged."""
+    for s in sections:
+        for k, p in enumerate(s["paragraphs"]):
+            if subheads.is_subhead(p):
+                continue
+            new = "\n".join(_strip_report_tells(line) for line in p.split("\n"))
+            if new != p:
+                logger.info(f"[write] removed an unnamed reporting tell in {s['sop'] or 'the opening'}: {p[:110]!r} -> {new[:110]!r}")
+                s["paragraphs"][k] = new
+    return sections
+
+
+def drop_repeated_transition_sentences(sections: list[dict], logger: logging.Logger) -> list[dict]:
+    """Backstop: a transition sentence that shares a run of 8 or more consecutive words with a sentence of the intro (the untagged
+    sections before the transition) is removed; a paragraph left empty is dropped. Each removal is logged."""
+    def words(t: str) -> list[str]:
+        return re.findall(r"[a-z0-9]+", t.lower())
+
+    def runs(ws: list[str]) -> set[tuple]:
+        return {tuple(ws[i:i + 8]) for i in range(len(ws) - 7)}
+
+    def is_tr(s: dict) -> bool:
+        return s.get("sop") in ("transition", ["transition"])
+
+    ti = next((n for n, s in enumerate(sections) if is_tr(s)), None)
+    if ti is None:
+        return sections
+    seen: set[tuple] = set()
+    for s in sections[:ti]:
+        if s.get("sop") in ("", None, []):
+            for p in s["paragraphs"]:
+                for sent in _SENTENCE_SPLIT_RE.split(p):
+                    seen |= runs(words(sent))
+    if not seen:
+        return sections
+    tr = sections[ti]
+    kept = []
+    for p in tr["paragraphs"]:
+        if subheads.is_subhead(p):
+            kept.append(p)
+            continue
+        out = []
+        for sent in [x for x in _SENTENCE_SPLIT_RE.split(p) if x.strip()]:
+            if runs(words(sent)) & seen:
+                logger.warning(f"[write] removed a transition sentence repeating the intro: {sent[:110]!r}")
+            else:
+                out.append(sent)
+        if out:
+            kept.append(" ".join(out))
+    tr["paragraphs"] = kept
+    return sections
+
+
 def strip_reader_filler(sections: list[dict], logger: logging.Logger) -> list[dict]:
     """Cut the earliest trailing reader-narration clause from each sentence, from the comma before it to the end of
     the sentence. Only a sentence that keeps at least five words before that comma is touched, and a sentence
@@ -1010,6 +1134,8 @@ def strip_outside_sources(sections: list[dict], inp: planning.PlanInputs, logger
     allowed = outside_sources.allowed_names(inp)
     srcs = outside_sources.source_names(inp, allowed)
     items = [{"id": i["id"], "fact": i["text"]} for i in inp.items.values() if i["kind"] == "evidence"]
+    # a name that opens a listed fact is the actor of its own result ("Amgen reported that ... cut its timeline"), never an outside source
+    own = outside_sources.subject_names(i["fact"] for i in items)
     for s in sections:
         label = s["sop"][0] if s.get("sop") else "the opening"
         named = label in NAMED_SOURCE_SECTIONS      # these sections may credit a figure to a regulatory body: only that name stays
@@ -1028,7 +1154,7 @@ def strip_outside_sources(sections: list[dict], inp: planning.PlanInputs, logger
                     cleaned, gone = [], set()
                     for i, sent in enumerate(kept):
                         text, dropped, names = outside_sources.clean_sentence(sent, allowed, srcs, keep=_holds_link(sent),
-                                                                              regulatory_ok=named)
+                                                                              regulatory_ok=named, own=own)
                         if names and not dropped and text != sent:
                             cut.append(f"{names[0]} (in: {sent[:90]})")
                         if dropped and drop:
@@ -1198,13 +1324,16 @@ def refill_empty_sections(sections: list[dict], plan: dict, inp: planning.PlanIn
             block, extra = _refill_block(ps, inp, _refill_item_ids(ps, inp))
             prompt = prompts.REFILL_USER.format(sop=sop, title=plan["title"], market_name=report.name, today=date.today().isoformat(),
                                                 other_headings=headings, block=block, extra=extra)
-            raw = llm.chat_json(prompts.WRITE_SYSTEM, prompt, temperature=0.3, call_name=f"refill_{sop}", logger=logger, max_tokens=2500)
+            raw = llm.chat_json(prompts.WRITE_SYSTEM, prompt, temperature=0.3, call_name=f"refill_{sop}", logger=logger,
+                               max_tokens=24000 if config.WRITE_REASONING_EFFORT else 2500, reasoning_effort=config.WRITE_REASONING_EFFORT)
             cleaned = _clean_sections([{**(raw if isinstance(raw, dict) else {}), "heading": s["heading"], "sop": [sop]}])
             s["paragraphs"] = cleaned[0]["paragraphs"] if cleaned else []
         except Exception as exc:        # a failed call falls through to the code fallback, never to a placeholder
             logger.warning(f"[write] the targeted call for the {sop} section failed ({exc}); it is built from the fact sheet")
     if any(s["paragraphs"] for s in empty):
         sections = strip_meta_sentences(sections, logger)
+        sections = strip_reported_tells(sections, logger)
+        sections = drop_repeated_transition_sentences(sections, logger)
         sections = strip_outside_sources(sections, inp, logger)
         sections = strip_untraced_figures(sections, inp, sponsor_text, logger)
         sections = strip_repeat_figures(sections, inp, logger)
@@ -1299,8 +1428,13 @@ def run_write_v2(
     pipeline.run_write returns, so finalize and the UI read it unchanged. No quality retry: problems are logged."""
     section(logger, "CALL: WRITE")
     prompt = build_write_prompt(plan, inp, sponsor, report)
-    written = llm.chat_json(prompts.WRITE_SYSTEM, prompt, temperature=0.3, call_name="write", logger=logger, max_tokens=7000)
+    # With thinking on, reasoning tokens count inside max_tokens; at high effort the draft prompt used a
+    # whole 16000 allowance on reasoning and returned no answer.
+    written = llm.chat_json(prompts.WRITE_SYSTEM, prompt, temperature=0.3, call_name="write", logger=logger,
+                           max_tokens=60000 if config.WRITE_REASONING_EFFORT else 7000, reasoning_effort=config.WRITE_REASONING_EFFORT)
     sections = strip_meta_sentences(assemble_sections(written, plan, logger), logger)
+    sections = strip_reported_tells(sections, logger)
+    sections = drop_repeated_transition_sentences(sections, logger)
     sections = strip_outside_sources(sections, inp, logger)
     client_list = list(getattr(inp, "clients", None) or []) if config.CLIENT_REWRITE else []
     if client_list:

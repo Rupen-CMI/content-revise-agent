@@ -32,7 +32,8 @@ groups = planning._trend_groups(
     [{"trend": "Skin-health awareness", "facts": ["fs.drivers.0"]}, {"trend": "Retail expansion", "facts": ["fs.drivers.1", "W1"]},
      {"trend": "Personalisation", "facts": ["fs.drivers.2", "W2"]}],
     ["fs.drivers.0", "fs.drivers.1", "fs.drivers.2", "W1", "W2"], Inp, lambda m: None, spare=lambda: ["W23"], claim=lambda f: None)
-check("a trend with no news takes the free eligible item even when they share no word", "W23" in groups[0]["facts"], str(groups))
+check("a trend with no news stays bare when the free eligible item shares no distinctive word with it",
+      "W23" not in groups[0]["facts"] and not any("W23" in g["facts"] for g in groups), str(groups))
 
 picks = [{"split": "By Product", "name": "Face Creams & Moisturizers"}, {"split": "By Gender", "name": "Female"}]
 check("sub-segment match tolerates '&' against 'and', case and a plural",

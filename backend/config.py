@@ -18,6 +18,8 @@ LLM_BASE_URL = "https://api.deepseek.com"
 LLM_API_KEY = os.getenv("DEEPSEEK_API_KEY", "")
 LLM_MODEL = "deepseek-chat"
 LLM_TIMEOUT_S = float(os.getenv("LLM_TIMEOUT_S", "180"))
+# Reasoning effort for the main draft call ("write" and "refill_*"). DeepSeek treats effort and thinking as one switch: any value turns thinking on and makes temperature ineffective. "" = off (the old behaviour). Default off: the deployed proxy rejects this field (monitor/src/lib/proxy.ts allow-list), and a 2026-11-30 test on one niche doc showed no quality gain for about twice the cost. Set the env var to "high" to experiment locally.
+WRITE_REASONING_EFFORT = os.getenv("WRITE_REASONING_EFFORT", "").strip().lower()
 
 # Evidence search. Bing News RSS + curated publisher RSS (feeds.py) are the primary sources. DDGS is the
 # fallback: "fallback" runs it only when the primary stage keeps fewer than SEARCH_PRIMARY_MIN_HITS articles
@@ -61,14 +63,10 @@ EVIDENCE_ONE_CALL = os.getenv("EVIDENCE_ONE_CALL", "true").strip().lower() not i
 # (sections.budgeted_queries ignores the model's for those two sections).
 QUERY_STYLE = os.getenv("QUERY_STYLE", "natural").strip().lower()
 
-# Style anchors: when on, the write prompt carries four short passages from the content team's reference article as a register
-# guide (prompts.STYLE_ANCHORS). On by default (devtools/ab_voice.py compared the writer with and without them: shorter sentences,
-# every trend anchored); WRITE_STYLE_ANCHORS=false turns them off.
 # The client's paragraph (the paid backlink) is restated by the writer in the opening's own flow, keeping its meaning and its
 # links, instead of being copied word for word. CLIENT_REWRITE=false brings back the word-for-word placeholder (one client only).
 CLIENT_REWRITE = os.getenv("CLIENT_REWRITE", "true").strip().lower() not in ("0", "false", "no", "off")
 CLIENT_MAX = int(os.getenv("CLIENT_MAX", "4"))        # most clients one post can carry
-WRITE_STYLE_ANCHORS = os.getenv("WRITE_STYLE_ANCHORS", "true").strip().lower() not in ("0", "false", "no", "off")
 
 CMI_SITE = "https://www.coherentmarketinsights.com"
 CMI_HOST = "coherentmarketinsights.com"

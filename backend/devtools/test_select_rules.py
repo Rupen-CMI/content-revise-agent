@@ -159,12 +159,10 @@ check("prompt: test 1 keeps rejecting a different or broader market",
       "a different, related, or broader market is a wrong-market result" in prompts.SELECT_USER
       and "Reject a different or" in prompts.SELECT_USER)
 check("prompt: test 1 states that a product category inside the market counts",
-      "product category, segment, technology, vendor or use case WITHIN this market" in prompts.SELECT_USER
+      "product category, segment, technology, vendor or use case within this market counts as this market" in prompts.SELECT_USER
       and "never reject a product category inside this one" in prompts.SELECT_USER)
-check("prompt: test 1 carries the generic inside-the-market examples, not one market's wording",
-      "marketing automation or SEO tools are part of digital marketing software" in prompts.SELECT_USER
-      and "Jira or sprint-planning tools are part of project management software" in prompts.SELECT_USER
-      and "CMO-level story about marketing budgets" in prompts.SELECT_USER)
+check("prompt: test 1 carries no sample markets or products",
+      not any(s in prompts.SELECT_USER for s in ("Zzz Widget", "marketing automation", "Jira", "SEO tools")))
 
 REPORT = reports.Report(news_id=1, name="Zzz Widget Services Market", subject="", url="u", source="s",
                         sections={}, segment_terms=["Widget Testing", "Widget Supply"])

@@ -189,14 +189,14 @@ report = reports.Report(news_id=1, name=t.MARKET, subject="s", url="https://x", 
 text = writer.build_write_prompt(t.PLAN, inp_one, sponsor_para, report, "2026-11-01")
 check("prompt: the client links are woven in, not a client paragraph restated",
       "THE CLIENT LINKS" in text and "THE CLIENT PARAGRAPH" not in text and "placed by code" not in text)
-check("prompt: the client is never promoted or named", "The client is never promoted" in text and "Never write the client's name or domain" in text)
+check("prompt: the client is never promoted or named", "Never promote the client" in text and "Never write the client's name or domain" in text)
 check("prompt: the client's name is given only to keep it out of the post", "never written in the post: Aldwych Writing Studio" in text)
 check("prompt: the link token format and the link id are given", "[[CLIENT_LINK:<link id>|<the linked words>]]" in text and 'L1 "research paper help"' in text)
 check("prompt: what the page offers is for accuracy only, with the broader-anchor note and the distance",
       "for accuracy only" in text and "broader than what the page offers" in text and "Both serve readers who write reports" in text)
 check("prompt: the guest paragraph is shown as the source of the idea, with its link marked", "<<L1: research paper help>>" in text and "its idea is carried" in text)
 check("prompt: the opening's budget names the paragraph that carries the links", "the paragraph that carries the client links" in text)
-check("prompt: the paragraph never refers to the guest article", "never refer to the guest article" in text)
+check("prompt: the paragraph never refers to the guest article", "Never refer to the guest article" in text)
 check("prompt: a broader anchor stays a setting, never what the client does", "only in a way the page supports" in text)
 text2 = writer.build_write_prompt(t.PLAN, inp_two, sponsor_para, report, "2026-11-01")
 check("prompt: several clients' links sit together in ONE paragraph", "ONE paragraph" in text2 and "CLIENT C2 (never written in the post" in text2)

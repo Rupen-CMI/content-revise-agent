@@ -507,7 +507,7 @@ check("prompt: the long-tail line carries the REQUIRED framing like the secondar
       _lt_lines > 0
       and text.count("REQUIRED long-tail search:") == _lt_lines
       and "REQUIRED secondary keyword" in text
-      and text.count("every one of its content words appears in ONE sentence") == 1,
+      and text.count("put every content word of it in ONE sentence of its section") == 1,
       str([l for l in text.splitlines() if "REQUIRED long-tail" in l]))
 check("prompt: a question heading is flagged to be answered directly", text.count("Answer it directly in the first one or two sentences") == 3)
 check("prompt: the report link token and the sponsor placeholder are present", f"[[CMI_LINK:{MARKET}]]" in text and prompts.SPONSOR_TOKEN in text)
@@ -519,7 +519,7 @@ inp.items["fs.size"]["source"] = "marketsite.example.com"
 text2 = writer.build_write_prompt(plan, inp, sponsor, report, "2026-10-23")
 check("prompt: a report-position figure from an outside source is stated plainly, with no source named and never CMI",
       "marketsite.example.com" not in text2 and "no source is named, and never CMI" in text2)
-check("prompt: the credit rule says CMI is the only source named", "CMI is the only source the post ever names" in text2)
+check("prompt: the credit rule says CMI is the only source named", "SOURCE POLICY." in text2 and "Name CMI (" in text2 and "Name no other source" in text2)
 check("prompt: a names-only key players section is told to use plain prose", "no bullets" in text2[text2.index("### 6. key_players"):][:1500])
 check("shapes: the key_players shape prescribes complete sentences instead of Name-label bullet lines",
       "- <Company>" not in writer._SHAPES["key_players"] and "\n- " not in writer._SHAPES["key_players"]
@@ -585,28 +585,28 @@ check("prompt: no humanizing or layman wording is left in the live write prompts
       not [w for w in _HUMANIZING if w in text or w in prompts.WRITE_SYSTEM or w in prompts.FAQ_MSQ_USER or w in prompts.FAQ_MSQ_SYSTEM],
       str([w for w in _HUMANIZING if w in text or w in prompts.WRITE_SYSTEM or w in prompts.FAQ_MSQ_USER]))
 check("prompt: the register is formal market-research language, third person, with a sentence-length band and a continuity rule",
-      "Formal market-research and consulting language" in text and "No contractions" in text
-      and "average about 18 words" in text and "12 to 24" in text and "previous two sentences" in text, "")
+      "formal market-research language" in text and "No contractions" in text
+      and "Average about 18 words" in text and "12 to 24" in text and "previous two sentences" in text, "")
 check("prompt: the keyword rule never lets a REQUIRED keyword be skipped as covered by meaning",
-      "REQUIRED secondary keyword or a REQUIRED long-tail phrase" in text and "no synonym and no dropped word" in text
+      "REQUIRED secondary keyword or long-tail phrase" in text and "no synonym and no dropped word" in text
       and "cannot sit naturally" not in text,
       str([l for l in text.splitlines() if "How an assigned keyword is used" in l]))
 check("prompt: a required keyword is written out in one sentence (stated once, in the KEYWORDS rules)",
-      text.count("every one of its content words appears in ONE sentence of that section") == 1)
+      text.count("put every content word of it in ONE sentence of its section") == 1)
 check("prompt: a list-shaped section's keyword goes in the lead-in sentence, not in the bullets",
-      "bullet lines are reserved for the listed facts alone" in text and "the keyword's words go in the lead-in sentence" in text)
+      "the bullets hold the listed facts only" in text and "the keyword goes in the lead-in" in text)
 # the organisation of the prompt: rules first, once, in labelled groups; then the post; then the checklist
-_a, _b, _c = text.index("PART A"), text.index("PART B: THE POST"), text.index("PART C: CHECKLIST")
+_a, _b, _c = text.index("TASK:"), text.index("THE POST, BLOCK BY BLOCK"), text.index("Checklist: all seven")
 _groups = ["RULES: PRECEDENCE", "RULES: FACTS AND SOURCES", "RULES: NO REPEATS", "RULES: ANALYSIS", "RULES: LANGUAGE", "RULES: KEYWORDS", "RULES: LENGTH AND FLOW"]
 check("prompt: the rules come first, as seven labelled groups in a fixed order, before the post and the checklist",
       _a < _b < _c and all(g in text for g in _groups) and [text.index(g) for g in _groups] == sorted(text.index(g) for g in _groups)
       and text.index("RULES: LENGTH AND FLOW") < _b and text.index("### 1. report_context") > _b,
       str([text.find(g) for g in _groups]))
 check("prompt: each rule is stated once (the no-repeats rule, the credit rule, the voice rule)",
-      text.count("One piece of evidence, one place.") == 1 and text.count("Crediting a source.") == 1 and text.count("Voice and register.") == 1)
+      text.count("NO-REPEAT POLICY.") == 1 and text.count("SOURCE POLICY.") == 1 and text.count("Voice and register.") == 1)
 check("prompt: no section repeats the keyword rules (the long explanation is not under every section)",
-      text.count("rephrase it freely") == 1 and text.count("never string them together in the listed order") == 0)
-check("prompt: the order of precedence is stated", "Order of precedence." in text and "the earlier one in this list wins" in text)
+      text.count("put every content word of it in ONE sentence") == 1 and text.count("never string them together in the listed order") == 0)
+check("prompt: the order of precedence is stated", "PRECEDENCE." in text and "the earlier wins" in text)
 def _repeated_runs(prompt: str, n: int = 14) -> list[str]:
     """Any run of n words that appears twice in the instruction text of a prompt. Fact rows (their text is data, and one fact is shown under
     its trend or section only) and the per-section lines that are meant to repeat are left out."""
@@ -623,8 +623,8 @@ def _repeated_runs(prompt: str, n: int = 14) -> list[str]:
 
 
 # the question-headed sections share one sentence by design: it is removed before the repeats are looked for
-_Q_HEAD = ("The heading is a question people really search. Answer it directly in the first one or two sentences (about 40 to 60 words), "
-           "in precise terms, then continue with the section.")
+_Q_HEAD = ("The heading is a question people search. Answer it directly in the first one or two sentences (about 40 to 60 words), "
+           "then continue.")
 _dups = _repeated_runs(text.replace(_Q_HEAD, "").replace("- No keyword is assigned to this section beyond the primary keyword.", ""))
 check("prompt: no instruction of fourteen words or more appears twice in the assembled write prompt", not _dups, str(_dups[:3]))
 
@@ -638,7 +638,7 @@ check("shapes: the segmentation lead-in must state how many segment types the re
 check("shapes: the trends are a lead-in naming the market, then three sub-headed trends of one ~100-word paragraph (driver, evidence, impact)",
       'names the market by its full name' in writer._SHAPES["trends"] and "exactly 7" in writer._SHAPES["trends"]
       and '"### "' in writer._SHAPES["trends"] and "ONE paragraph of 90 to 115 words" in writer._SHAPES["trends"]
-      and all(w in writer._SHAPES["trends"] for w in ("generic market driver", "Supporting evidence", "Market impact", "source to name", "naming no outlet")),
+      and all(w in writer._SHAPES["trends"] for w in ("Driver:", "Evidence:", "Impact:", "source to name", "names no outlet")),
       writer._SHAPES["trends"])
 
 # A list-shaped section's REQUIRED secondary keyword must be covered in the lead-in sentence (the "\n- "
@@ -784,22 +784,6 @@ check("trend sub-headings: split_blocks returns the lead-in and the paragraphs u
 check("trend sub-headings: strip_subheads leaves the prose only and does not touch the original",
       all(not subheads.is_subhead(p) for p in subheads.strip_subheads(after)[0]["paragraphs"])
       and any(subheads.is_subhead(p) for p in after[0]["paragraphs"]))
-# ------------------------------------------------------------------ the style anchors switch
-import config as _config  # noqa: E402
-
-_saved = _config.WRITE_STYLE_ANCHORS
-try:
-    _config.WRITE_STYLE_ANCHORS = True
-    with_anchors = writer.build_write_prompt(plan, inp, sponsor, report, "2026-10-31")
-    _config.WRITE_STYLE_ANCHORS = False
-    without = writer.build_write_prompt(plan, inp, sponsor, report, "2026-10-31")
-finally:
-    _config.WRITE_STYLE_ANCHORS = _saved
-check("anchors: on, the prompt ends with the four reference passages and the register-only instruction",
-      with_anchors.startswith(without) and "STYLE REFERENCE" in with_anchors and with_anchors.count("Passage ") == 4
-      and "Never reuse their wording" in with_anchors)
-check("anchors: off, the prompt is exactly the plain write prompt", "STYLE REFERENCE" not in without)
-check("anchors: they are on by default", _saved is True)
 
 # ------------------------------------------------------------------ the trend shape is enforced in code
 def _trend_section(n_trends, paras_each, lead=1):
@@ -852,13 +836,13 @@ check("U.S. enough: the block carries the ordinary shape and neither the report-
       "SHAPE: Prose in one or two short paragraphs, or a lead-in sentence" in enough_block
       and "written from the market's own facts" not in enough_block and "[EDITOR" not in enough_block, enough_block)
 check("U.S. thin: the block says the section is written from the report's own facts, rephrased fully, with no U.S. figure added and no other region",
-      "written from the market's own facts" in thin_block and "Rephrase every fact fully in your own words" in thin_block
-      and "add no U.S. figure that no listed fact states" in thin_block and "no North America" in thin_block
-      and "SHAPE: Prose in one or two short paragraphs, 100 to 200 words" in thin_block and "never a phrase copied from the fact" in thin_block, thin_block)
+      "written from the market's own facts" in thin_block and "Restate every fact under the COPY POLICY" in thin_block
+      and "Add no U.S. figure that no listed fact states" in thin_block and "name no other region or country" in thin_block
+      and "SHAPE: Prose in one or two short paragraphs, 100 to 200 words" in thin_block, thin_block)
 check("U.S. thin: no editor-note placeholder and a word budget", "[EDITOR" not in thin_block and "words" in thin_block.splitlines()[0])
 check("U.S. thin: the report facts are listed for the writer (the U.S. statement, then the driver)",
       thin_block.index("A review of widget exports") < thin_block.index("Digital marketing adoption drives demand"), thin_block)
-check("U.S. thin: the writer is never asked to say that U.S. data is missing", "never say that U.S. data is missing" in thin_block)
+check("U.S. thin: the writer is never asked to say that U.S. data is missing", "never say U.S. data is missing" in thin_block)
 check("U.S. none: a qualitative U.S. analysis with a word budget and no editor line",
       "[EDITOR" not in none_block and "about" in none_block.splitlines()[0] and "100 to 200 words" in none_block, none_block)
 check("U.S. none: the shape asks for a qualitative U.S. analysis with no figure", "qualitative U.S. analysis" in none_block)
@@ -908,10 +892,10 @@ check("required figures: an analysed sub-segment's share is marked REQUIRED, a s
       and "[REQUIRED: state this figure in the section]" not in writer._fact_text(_share_item),
       writer._fact_text(_share_item, required=True))
 check("shapes: each sub-segment has a descriptive heading and one ~100-word paragraph: CMI share first, factors behind its dominance, a sourced statistic or instance",
-      all(w in sub_shape for w in ('"heading": "<heading>"', "descriptive heading", "90 to 115 words", "market share with its year",
-                                   "only from a CMI report fact", "key factors behind its dominance", "a source is named only when")), sub_shape)
+      all(w in sub_shape for w in ('"heading": "<heading>"', "5 to 10 words naming", "90 to 115 words", "market share with its year",
+                                   "only from a CMI report fact", "factors behind its dominance", "name a source only when")), sub_shape)
 check("shapes: the sub-segment shape bans generic and repeated statements",
-      "No generic explanation" in sub_shape and "no statement repeated from another section" in sub_shape, sub_shape)
+      "no generic explanation" in sub_shape and "no statement repeated from another section" in sub_shape, sub_shape)
 
 # ------------------------------------------------------------------ the web search asks about segment demand, and SELECT counts it
 _sq = " ".join(prompts.SEARCH_QUERIES_USER.split())
@@ -989,6 +973,50 @@ writer.clamp_section_words([_LINK_US], "country_us", 200, 100, LOG)
 check("U.S. ceiling: a sentence carrying a link token is not cut, a plain one is",
       "[[CMI_LINK:Widget Services Market]]" in " ".join(_LINK_US["paragraphs"]) and _w(_LINK_US) <= 200,
       str(_LINK_US["paragraphs"]))
+
+# unnamed reporting tells
+def _tells(text):
+    sec = [{"heading": "X", "sop": ["trends"], "paragraphs": [text]}]
+    return writer.strip_reported_tells(sec, LOG)[0]["paragraphs"][0]
+check("reported tells: ', as reported in <Month YYYY>,' is dropped", _tells("Amgen, as reported in September 2026, cut its timeline.") == "Amgen, cut its timeline."
+      or _tells("Amgen, as reported in September 2026, cut its timeline.") == "Amgen, cut its timeline.".replace(", cut", ", cut"), _tells("Amgen, as reported in September 2026, cut its timeline."))
+check("reported tells: a trailing 'as reported' clause goes", _tells("Adoption rose 12%, as reported in March 2026.") == "Adoption rose 12%.", _tells("Adoption rose 12%, as reported in March 2026."))
+check("reported tells: 'it was reported that' at the start leaves a capital", _tells("It was reported that adoption is rising.") == "Adoption is rising.")
+check("reported tells: 'reportedly' mid-sentence goes", _tells("The firm reportedly opened a plant.") == "The firm opened a plant.")
+check("reported tells: 'according to reports,' and 'reports indicate that' go",
+      _tells("According to reports, demand is rising.") == "Demand is rising." and _tells("Reports indicate that demand is rising.") == "Demand is rising.")
+check("reported tells: a clean sentence is untouched", _tells("Adoption rose 12% in 2025.") == "Adoption rose 12% in 2025.")
+# keyword capitals
+_C = "AI-assisted clone selection and CHO cells lead cell line development at Amgen. Demand grows."
+check("keyword caps: acronyms and proper nouns are restored, ordinary words stay lower case",
+      writer.restore_caps("ai assisted clone selection", _C) == "AI assisted clone selection"
+      and writer.restore_caps("cho cells share of cell line development", _C) == "CHO cells share of cell line development"
+      and writer.restore_caps("amgen demand", _C) == "amgen demand", writer.restore_caps("cho cells share", _C))
+check("keyword caps: a Capitalised ordinary word in the corpus is not applied",
+      writer.restore_caps("cell line development growth rate", "Cell Line Development Market. AI tools at Amgen.") == "cell line development growth rate")
+check("keyword caps: acronyms are restored", writer.restore_caps("ai assisted clone selection", "AI-assisted tools") == "AI assisted clone selection"
+      and writer.restore_caps("cho cell lines", "CHO cells") == "CHO cell lines")
+check("keyword caps: a mixed-case brand is restored", writer.restore_caps("icellomics tools", "The iCellOmics platform.") == "iCellOmics tools")
+
+_ti = [{"heading": "", "sop": [], "paragraphs": ["A. B shares eight words here with the next block today."]},
+       {"heading": "", "sop": ["transition"], "paragraphs": ["B shares eight words here with the next block today. New sentence.", "B shares eight words here with the next block today."]}]
+_to = writer.drop_repeated_transition_sentences(_ti, LOG)
+check("transition backstop: a sentence repeating the intro is removed and an emptied paragraph dropped",
+      _to[1]["paragraphs"] == ["New sentence."], str(_to[1]["paragraphs"]))
+
+# sub-segment facts are grouped per sub-segment
+import copy as _copy  # noqa: E402
+_ev = next(k for k, v in inp.items.items() if v["kind"] == "evidence")
+_p1, _p2 = {"name": "Alpha Cells", "split": "By Type"}, {"name": "Beta Cells", "split": "By Type"}
+_inp2 = _copy.copy(inp)
+_inp2.items = dict(inp.items)
+_inp2.items[_ev] = {**inp.items[_ev], "subsegment": "Beta Cells", "text": "Zorblax news item text."}
+_ss = {**_nonlist_sec, "sop": "subsegment", "sub_segments": [_p1, _p2], "facts": [_ev], "secondary": None, "longtail": None, "terms": [], "snippet": None}
+_blk = writer._section_block(1, _ss, _inp2, points)
+_i1, _i2 = _blk.index("Sub-segment 1: Alpha Cells"), _blk.index("Sub-segment 2: Beta Cells")
+check("subsegment facts: an item tagged for pick 2 is listed only under sub-segment 2",
+      _blk.count("Zorblax") == 1 and _blk.index("Zorblax") > _i2 and "(no listed fact)" in _blk[_i1:_i2], _blk)
+check("keyword caps: a word never written in capitals is left alone", writer.restore_caps("us demand", "Demand rose.") == "us demand")
 
 print()
 if FAILURES:

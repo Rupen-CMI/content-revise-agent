@@ -195,8 +195,10 @@ check("topics: a different point is its own cluster", clusters["W3"] != clusters
 check("topics: segment facts are never clustered", "fs.segments.0" not in clusters)
 
 inp = test_planning.make_inputs()
-inp.items["W9"] = test_planning.item("W9", "evidence", "Acme launched a new product for its customers in the market.", {"trends", "key_players"}, tags=["trends"], source="Dup Site")
-inp.items["W1"]["text"] = "Acme launched a new product for its customers in the market."
+inp.items["W9"] = test_planning.item("W9", "evidence", "Acme launched a subscription product with extended warranty, rebates and onboarding for its customers in the market.", {"trends", "key_players"}, tags=["trends"], source="Dup Site")
+inp.items["W1"]["text"] = "Acme launched a subscription product with extended warranty, rebates and onboarding for its customers in the market."
+# W1 must belong to a trend (the top driver opens its group): the driver shares its distinctive words
+inp.items["fs.drivers.0"]["text"] = "Digital marketing adoption among Acme customers drives product demand."
 raw = test_planning.good_plan()
 next(sec for sec in raw["sections"] if sec["sop"] == "key_players")["facts"] = ["fs.players", "W9"]
 plan = test_planning.plan_of(raw, inp)

@@ -315,6 +315,19 @@ for _s in ("A study in China found that adoption rose 12%.", "India said exports
     check(f"places: {_s!r} keeps its place and is not cut", osrc.clean_sentence(_s)[:2] == (_s, False), str(osrc.clean_sentence(_s)))
 check("places: a firm before the same verb is still cut", osrc.clean_sentence("Gartner found that 40% of CIOs plan cuts.")[0] == "40% of CIOs plan cuts.")
 
+# live 2026-11-30 (cell line development): the actor of a listed fact keeps its name; the cleanup cut "Amgen reported ... that" and left no actor
+_AMGEN = "Amgen reported in September 2026 that early chip-based cloning reduced its cell line development timeline by up to eight weeks."
+_OWN = osrc.subject_names(["Amgen reported that early chip-based cloning from bulk pools reduced its cell line development timeline by up to eight weeks.",
+                           "The Boeing Co. opened a plant."])
+check("own subject: a name that opens a listed fact is found (a leading 'The' allowed)", _OWN == {"amgen", "boeing"}, str(_OWN))
+check("own subject: without the exemption the frame is cut (the live defect)", osrc.clean_sentence(_AMGEN, regulatory_ok=True)[0] != _AMGEN)
+check("own subject: the listed fact's subject stays named in every mode",
+      osrc.clean_sentence(_AMGEN, own=_OWN)[:2] == (_AMGEN, False) and osrc.clean_sentence(_AMGEN, regulatory_ok=True, own=_OWN)[:2] == (_AMGEN, False),
+      str(osrc.clean_sentence(_AMGEN, regulatory_ok=True, own=_OWN)))
+check("own subject: an outlet in an 'according to' frame is still cut",
+      osrc.clean_sentence("According to Reuters, Amgen cut its timeline by eight weeks.", own=_OWN)[0] == "Amgen cut its timeline by eight weeks.",
+      str(osrc.clean_sentence("According to Reuters, Amgen cut its timeline by eight weeks.", own=_OWN)))
+
 print()
 if FAILURES:
     print(f"{len(FAILURES)} FAILED: {FAILURES}")

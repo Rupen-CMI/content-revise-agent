@@ -145,14 +145,13 @@ def eligibility_rules(items: dict[str, dict]) -> str:
     validate_plan enforces. Each fact's own allowed sections are printed beside it as well."""
     lent = us_lendable(items)
     return (
-        "Each fact lists the sections it may sit in (\"suits\"): a fact placed anywhere else is removed. "
-        "Within that: the segmentation section takes only the segment lists (the segment types and their sub-segment names); a "
-        "split's leading category, a category's share and the reasons the report gives for a category are for the subsegment section. "
-        "A company's news (a launch, a deal, an expansion) may back a trend or a sub-segment where its suits list says so; the "
-        "fact then stays there and key_players names the company only, never the fact again. "
-        + (f"A U.S. news item may back a trend too, but the U.S. section keeps at least {_US_MIN_FACTS} U.S. facts of its own: here at most "
+        "Where facts may sit: place a fact only in a section its \"suits\" list names; any other placement is removed. "
+        "Segmentation takes only the segment lists (types and sub-segment names); a split's leader, a category's share and the report's "
+        "reasons go to subsegment. A company's news (launch, deal, expansion) may back a trend or a sub-segment where its suits list "
+        "says so; the fact then stays there and key_players names the company only. "
+        + (f"A U.S. news item may also back a trend, but the U.S. section keeps at least {_US_MIN_FACTS} U.S. facts of its own: here at most "
            f"{lent} U.S. news item(s) may leave it, and only those whose suits list names trends." if lent else
-           "A U.S. fact belongs to the U.S. section and to no other: here too few U.S. facts exist for any to leave it.")
+           "A U.S. fact belongs to the U.S. section only: too few U.S. facts exist for any to leave it.")
     )
 
 _FALLBACK_HEADINGS = {
@@ -459,9 +458,15 @@ _TOPIC_SIMILARITY = 0.5
 _TOPIC_MIN_STEMS = 4
 
 
+_ACRONYM_SKIP = frozenset({"US", "USA", "UK", "EU", "CMI", "USD", "CAGR"})
+
+
 def _topic_stems(text: str) -> frozenset[str]:
-    return frozenset(facts._stem(w) for w in re.findall(r"[a-z0-9]+", (text or "").lower())
-                     if len(w) > 3 and w not in _TOPIC_STOP and not w.isdigit())
+    stems = {facts._stem(w) for w in re.findall(r"[a-z0-9]+", (text or "").lower())
+             if len(w) > 3 and w not in _TOPIC_STOP and not w.isdigit()}
+    # short acronyms (AI, CHO, HEK) are topic words too: kept as written, lower-cased, never stemmed
+    stems |= {a.lower() for a in re.findall(r"\b[A-Z][A-Z0-9]{1,5}\b", text or "") if a not in _ACRONYM_SKIP}
+    return frozenset(stems)
 
 
 _MONTH_RE = re.compile(r",\s*(\d{4}-\d{2})\s*$")
@@ -541,33 +546,62 @@ def dedupe_events(items: list[dict], logger: logging.Logger | None = None) -> li
     return [items[i] for i in sorted(keep)]
 
 
-def topic_clusters(items: dict[str, dict]) -> dict[str, int]:
+_MIN_DISTINCT_SHARED = 2     # distinctive words two texts must share to count as alike
+_COMMON_SHARE, _COMMON_MIN_ITEMS = 0.4, 4     # a stem in over 40% of the topic items (and at least 4 of them) is common
+
+
+def _topic_item_ids(items: dict[str, dict]) -> list[str]:
+    return [i for i, it in items.items() if it["kind"] in _TOPIC_KINDS and not it.get("auto")]
+
+
+def _common_stems_of(items: dict[str, dict], market_name: str = "") -> frozenset[str]:
+    """The stems that tell topic items nothing apart: the market name's own words, and any stem in more than 40% of all topic
+    items (at least four of them, so a handful of test-sized items never makes everything common)."""
+    ids = _topic_item_ids(items)
+    counts: dict[str, int] = {}
+    for i in ids:
+        for s in _topic_stems(f"{items[i].get('text', '')} {(items[i].get('detail') or '')[:200]}"):
+            counts[s] = counts.get(s, 0) + 1
+    common = {s for s, n in counts.items() if n >= _COMMON_MIN_ITEMS and n > _COMMON_SHARE * len(ids)}
+    return frozenset(common | _topic_stems(market_name))
+
+
+def _common_stems(inp: PlanInputs) -> frozenset[str]:
+    """_common_stems_of for a plan's inputs (computed once per _trend_groups / _best_overlap call)."""
+    return _common_stems_of(inp.items, getattr(inp, "market_name", "") or "")
+
+
+def topic_clusters(items: dict[str, dict], market_name: str = "") -> dict[str, int]:
     """Cluster id per fact id for the facts that can make a trend or evidence point (evidence, drivers, opportunities, U.S.
-    statements): two facts are one cluster when their content words overlap by at least half of the shorter one's, or
-    they share a figure and two content words. A point is made once in the article, so a cluster supplies one fact to
-    the whole plan. Union-find over pairs; pure."""
-    ids = [i for i, it in items.items() if it["kind"] in _TOPIC_KINDS and not it.get("auto")]
-    stems = {i: _topic_stems(f"{items[i]['text']} {items[i].get('detail', '')[:200]}") for i in ids}
+    statements): two facts are alike when their DISTINCTIVE content words (not the market name's, not words most topic items
+    share) overlap by at least half of the shorter one's, or they share a figure and two such words, or two news items report one
+    event. A fact joins a cluster only when it is alike to EVERY fact already in it (no chaining through shared common words).
+    A point is made once in the article, so a cluster supplies one fact to the whole plan. Pure."""
+    ids = _topic_item_ids(items)
+    common = _common_stems_of(items, market_name)
+    stems = {i: _topic_stems(f"{items[i]['text']} {items[i].get('detail', '')[:200]}") - common for i in ids}
     figures = {i: facts._numbers(items[i]["text"]) - {n for n in facts._numbers(items[i]["text"]) if len(n) == 4 and n.startswith(("19", "20"))}
                for i in ids}
-    parent = {i: i for i in ids}
 
-    def find(x: str) -> str:
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
+    def alike(a: str, b: str) -> bool:
+        shared = stems[a] & stems[b]
+        small = min(len(stems[a]), len(stems[b]))
+        same_text = small >= _TOPIC_MIN_STEMS and len(shared) / small >= _TOPIC_SIMILARITY
+        same_figure = bool(figures[a] & figures[b]) and len(shared) >= 2
+        return same_text or same_figure or (items[a]["kind"] == items[b]["kind"] == "evidence" and same_event(items[a], items[b]))
 
-    for a_pos, a in enumerate(ids):
-        for b in ids[a_pos + 1:]:
-            shared = stems[a] & stems[b]
-            small = min(len(stems[a]), len(stems[b]))
-            same_text = small >= _TOPIC_MIN_STEMS and len(shared) / small >= _TOPIC_SIMILARITY
-            same_figure = bool(figures[a] & figures[b]) and len(shared) >= 2
-            if same_text or same_figure or (items[a]["kind"] == items[b]["kind"] == "evidence" and same_event(items[a], items[b])):
-                parent[find(a)] = find(b)
-    roots: dict[str, int] = {}
-    return {i: roots.setdefault(find(i), len(roots)) for i in ids}
+    members: list[list[str]] = []
+    out: dict[str, int] = {}
+    for i in ids:
+        for n, group in enumerate(members):
+            if all(alike(i, m) for m in group):
+                group.append(i)
+                out[i] = n
+                break
+        else:
+            members.append([i])
+            out[i] = len(members) - 1
+    return out
 
 
 # --------------------------------------------------------------------------------------------- validate and repair
@@ -701,13 +735,14 @@ def _spare_evidence(inp: PlanInputs, section: str, taken: set[str], clusters: di
     return out
 
 
-def _best_overlap(inp: PlanInputs, candidates: list[str], text: str) -> str | None:
-    """The candidate sharing the most content words with `text` (the first on a tie, so the choice is deterministic); None when
-    none shares a word."""
-    want = _topic_stems(text)
-    scored = [(len(want & _topic_stems(inp.items[f].get("text", ""))), -n, f) for n, f in enumerate(candidates)]
+def _best_overlap(inp: PlanInputs, candidates: list[str], text: str, common: frozenset[str] | None = None) -> str | None:
+    """The candidate sharing the most DISTINCTIVE content words with `text` (the first on a tie, so the choice is deterministic);
+    None when none shares at least two (one shared word such as 'monoclonal' tied an Ebola deal to a biologics trend)."""
+    common = _common_stems(inp) if common is None else common
+    want = _topic_stems(text) - common
+    scored = [(len(want & (_topic_stems(inp.items[f].get("text", "")) - common)), -n, f) for n, f in enumerate(candidates)]
     best = max(scored, default=None)
-    return best[2] if best and best[0] > 0 else None
+    return best[2] if best and best[0] >= _MIN_DISTINCT_SHARED else None
 
 
 def _about_subsegment(item: dict, pick: dict, picks: list[dict]) -> bool:
@@ -719,14 +754,17 @@ def _about_subsegment(item: dict, pick: dict, picks: list[dict]) -> bool:
     return ev_sections.match_subsegment(item.get("text", ""), picks) == pick["name"]
 
 
-def _trend_groups(raw_groups, kept: list[str], inp: PlanInputs, repair, spare=None, claim=None) -> list[dict]:
+def _trend_groups(raw_groups, kept: list[str], inp: PlanInputs, repair, spare=None, claim=None, top=None, release=None) -> list[dict]:
     """Three trends, each with its own facts. Starts from the planner's groups (only facts the trends section kept, none
     twice, at most three a trend) and hands every kept fact the planner left ungrouped to the trend it resembles most (the
     words it shares with the trend's name and facts; on a tie, the trend with the fewest facts). A news item is never moved
     from one trend to another to fill a bare one. A trend left with no news item (the planner gave it none, or a repair removed
     its only one) is refilled from the news still free (`spare()`, the ids eligible for trends, unused and dated; `claim(id)`
     marks the one taken): the one sharing the most words with the trend's phrase and its report driver. Without one it stays
-    bare, and the writer reasons from the section's point. Returns exactly three {trend, facts} groups."""
+    bare, and the writer reasons from the section's point. Resemblance and refills count only DISTINCTIVE words (not the market's
+    name, not words most topic items share), at least two. `top` (the report's first two drivers, when free to use here) each open
+    a trend group: one missing or ungrouped replaces the opener of a group (an opportunity's, or a group with no driver, first);
+    `release(id)` frees a news item that leaves the plan. Returns exactly three {trend, facts} groups."""
     groups: list[dict] = []
     seen: set[str] = set()
     for g in raw_groups if isinstance(raw_groups, list) else []:
@@ -743,34 +781,112 @@ def _trend_groups(raw_groups, kept: list[str], inp: PlanInputs, repair, spare=No
         repair(f"trends: the planner named {len(groups)} trend group(s); the rest were added empty")
         groups += [{"trend": "", "facts": []} for _ in range(_TREND_COUNT - len(groups))]
     is_news = lambda fid: inp.items[fid]["kind"] == "evidence"  # noqa: E731
+    kind = lambda fid: inp.items[fid]["kind"]  # noqa: E731
+    common = _common_stems(inp)
+    kept = list(kept)
+
+    def distinct(text: str) -> frozenset[str]:
+        return _topic_stems(text) - common
+
+    def gtext(g: dict) -> str:
+        # the group's current facts (opener first); its name only while it has one (a cleared name contributes nothing)
+        parts = [inp.items[f].get("text", "") for f in g["facts"]]
+        if g["trend"]:
+            parts.append(g["trend"])
+        return " ".join(parts)
+
+    # ---- the report's top drivers each open a trend group (they are the report's most important drivers, so no trend may
+    # leave them out or bury them under another trend's opener)
+    protected = list(top or [])
+    for t in protected:
+        owner = next((g for g in groups if t in g["facts"]), None)
+        if owner is not None:
+            if owner["facts"][0] == t:
+                continue
+            if owner["facts"][0] not in protected:
+                owner["facts"].remove(t)
+                owner["facts"].insert(0, t)
+                repair(f"trends: the report's top driver {t} was moved to open its trend group ({owner['trend'] or 'unnamed'!r})")
+                continue
+            owner["facts"].remove(t)         # two top drivers in one group: this one opens another
+        targets = [g for g in groups if not (g["facts"] and g["facts"][0] in protected)]
+        if not targets:
+            repair(f"trends: the report's top driver {t} could not open a trend group (all three are opened by other top drivers)")
+            continue
+
+        def rank(g: dict) -> int:
+            if not g["facts"]:
+                return 0
+            if kind(g["facts"][0]) == "opportunities":
+                return 1
+            return 2 if not any(kind(f) == "drivers" for f in g["facts"]) else 3
+
+        g = min(targets, key=rank)
+        old = g["facts"]
+        new = [t]
+        for pos, f in enumerate(old):
+            if is_news(f):
+                if len(new) < _TREND_FACTS_MAX and len(distinct(inp.items[t].get("text", "")) & distinct(inp.items[f].get("text", ""))) >= 2:
+                    new.append(f)
+                else:
+                    seen.discard(f)
+                    if f in kept:
+                        kept.remove(f)
+                    if release is not None:
+                        release(f)
+                    repair(f"trends: news item {f} left the trend group it shared with {old[0]} because it shares fewer than two distinctive "
+                           f"words with the report's top driver {t}, which now opens that group; it is free again")
+            elif pos > 0 and len(new) < _TREND_FACTS_MAX:
+                new.append(f)
+            else:
+                seen.discard(f)            # a displaced opener: it is handed on like any ungrouped fact
+        g["facts"] = new
+        old_name = g["trend"]
+        g["trend"] = ""                    # the old name described the old opener; the writer names the trend from its facts
+        seen.add(t)
+        if t not in kept:
+            kept.append(t)
+            if claim is not None:
+                claim(t)
+        repair(f"trends: the report's top driver {t} was {'missing from the plan' if owner is None else 'not in a trend group'} "
+               f"and now opens a trend group ({old_name or 'unnamed'!r}, name cleared), replacing {old[0] if old else 'no fact'}")
     leftover = [f for f in kept if f not in seen]
+    seen.update(f for g in groups for f in g["facts"])
 
     def likeness(fid: str, g: dict) -> int:
-        stems = _topic_stems(inp.items[fid].get("text", ""))
-        return 2 * len(stems & _topic_stems(g["trend"])) + len(stems & _topic_stems(" ".join(inp.items[f].get("text", "") for f in g["facts"])))
+        stems = distinct(inp.items[fid].get("text", ""))
+        return 2 * len(stems & distinct(g["trend"])) + len(stems & distinct(" ".join(inp.items[f].get("text", "") for f in g["facts"])))
 
     for fid in sorted(leftover, key=lambda f: not is_news(f)):       # news first: it is the scarcer kind
         pool = [g for g in groups if len(g["facts"]) < _TREND_FACTS_MAX]
         if not pool:
             repair(f"trends: fact {fid} dropped (at most {_TREND_FACTS_MAX} per trend)")
             continue
-        best = max(pool, key=lambda g: (likeness(fid, g), -len(g["facts"])))
-        best["facts"].append(fid)
-        repair(f"trends: fact {fid} was not in any trend group and was given to the trend it resembles most ({best['trend'] or 'unnamed'!r})")
+        stems = distinct(inp.items[fid].get("text", ""))
+        close = [g for g in pool if len(stems & distinct(gtext(g))) >= 2]
+        if close:
+            best = max(close, key=lambda g: (likeness(fid, g), -len(g["facts"])))
+            best["facts"].append(fid)
+            repair(f"trends: fact {fid} was not in any trend group and was given to the trend it resembles most ({best['trend'] or 'unnamed'!r})")
+        elif not is_news(fid):
+            best = min(pool, key=lambda g: len(g["facts"]))
+            best["facts"].append(fid)
+            repair(f"trends: report fact {fid} was not in any trend group and resembles none, so it was given to the trend with the fewest facts ({best['trend'] or 'unnamed'!r})")
+        else:
+            if release is not None:
+                release(fid)
+            repair(f"trends: news item {fid} was not in any trend group and shares fewer than two distinctive words with any trend, so it was dropped")
     if spare is not None and claim is not None:
         for g in sorted((g for g in groups if not any(is_news(f) for f in g["facts"]) and len(g["facts"]) < _TREND_FACTS_MAX),
                         key=lambda g: len(g["facts"])):
-            text = f"{g['trend']} " + " ".join(inp.items[f].get("text", "") for f in g["facts"])
-            free = spare()
-            # the news that shares the most words with the trend, else the first free one: SELECT already tagged every spare item a
-            # trends fact (dated, about this market), so a trend with no word in common with it still takes it, and the writer is not
-            # left to reason from the driver alone while eligible news sits unused
-            pick = _best_overlap(inp, free, text) or (free[0] if free else None)
+            # only news sharing at least two distinctive words with the trend is given to it; otherwise the trend stays bare and the
+            # writer reasons from the section's point (a loose one-word match gave an Ebola deal to a biologics trend)
+            pick = _best_overlap(inp, spare(), gtext(g), common)
             if pick:
                 claim(pick)
                 g["facts"].append(pick)
                 repair(f"trends: the trend {g['trend'] or 'unnamed'!r} had no news item, so {pick} (free, dated, eligible for trends) "
-                       "was given to it as the one sharing the most words with it")
+                       "was given to it as the one sharing the most distinctive words with it")
     return groups
 
 
@@ -798,7 +914,7 @@ def validate_plan(raw, inp: PlanInputs, logger: logging.Logger) -> dict:
 
     # ---- facts: only known ids, only where they may sit, each stated in one section only
     used_facts: set[str] = set()
-    clusters = topic_clusters(inp.items)
+    clusters = topic_clusters(inp.items, inp.market_name)
     used_topics: dict[int, str] = {}     # cluster id -> the fact that already makes that point
     sections: list[dict] = []
     us_left = [us_lendable(inp.items)]     # U.S. news items that may still leave the U.S. section for a trend (the reserve)
@@ -853,8 +969,25 @@ def validate_plan(raw, inp: PlanInputs, logger: logging.Logger) -> dict:
         if fid in clusters:
             used_topics[clusters[fid]] = fid
 
+    def release(fid: str) -> None:
+        """A news item that left the trends plan is free again for any section."""
+        if fid in used_facts:
+            used_facts.discard(fid)
+            if _is_us_fact(inp.items[fid]):
+                us_left[0] += 1
+        if fid in clusters and used_topics.get(clusters[fid]) == fid:
+            del used_topics[clusters[fid]]
+
+    top_drivers = []       # the report's first two drivers, unless another section already uses them or their point is made
+    for fid in ("fs.drivers.0", "fs.drivers.1"):
+        it = inp.items.get(fid)
+        if not it or it["kind"] != "drivers" or "trends" not in it["sections"]:
+            continue
+        if fid not in trends["facts"] and (fid in used_facts or (fid in clusters and clusters[fid] in used_topics)):
+            continue
+        top_drivers.append(fid)
     trends["trend_groups"] = _trend_groups(trends["_raw"].get("trend_groups"), trends["facts"], inp, repair,
-                                           spare=spare_for_trends, claim=claim)
+                                           spare=spare_for_trends, claim=claim, top=top_drivers, release=release)
     grouped = {f for g in trends["trend_groups"] for f in g["facts"]}
     # the section keeps the planner's order, and the facts a refill gave a bare trend follow
     trends["facts"] = [f for f in trends["facts"] if f in grouped] + [f for g in trends["trend_groups"] for f in g["facts"] if f not in trends["facts"]]
