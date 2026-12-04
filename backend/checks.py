@@ -1201,7 +1201,7 @@ _V2_PLACEHOLDER_RES = (
 
 def _is_market_section(s: dict) -> bool:
     import planning
-    return bool(s.get("sop")) and s["sop"][0] in planning.ORDER
+    return bool(s.get("sop")) and s["sop"][0] in planning.BODY_TAGS
 
 
 def _fact_numbers(text: str) -> set[str]:
@@ -1744,7 +1744,7 @@ def v2_empty_section_problems(sections: list[dict]) -> list[str]:
     out = []
     for s in sections:
         label = (s.get("heading") or "").strip() or (s.get("sop") or ["the opening"])[0]
-        if s.get("sop") and s["sop"][0] in planning.ORDER and not any(str(p).strip() for p in s["paragraphs"]):
+        if s.get("sop") and s["sop"][0] in planning.BODY_TAGS and not any(str(p).strip() for p in s["paragraphs"]):
             out.append(f"{label}: the section has no text")
         out += [f"{label}: carries an editor placeholder: {str(p).strip()[:70]!r}" for p in s["paragraphs"] if "[EDITOR" in str(p)]
     return out

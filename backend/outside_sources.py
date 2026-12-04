@@ -395,32 +395,46 @@ def _scan(sentence: str, allowed: Allowed, srcs: tuple | list) -> list[_Hit]:
     return hits
 
 
-def _scan_named(sentence: str, allowed: Allowed, srcs: tuple | list, regulatory_ok: bool) -> list[_Hit]:
+def subject_names(texts) -> set[str]:
+    """The names that open a listed fact ("Amgen reported that ...", "The Boeing Co. said ..."): the actor of its own result, so
+    never an outside source. The leading name is the capitalised run before the first lower-case word."""
+    out: set[str] = set()
+    for t in texts:
+        m = re.match(r"\s*(?:The\s+)?((?:[A-Z][\w&.'-]*)(?:\s+(?:[A-Z][\w&.'-]*|&|of))*)", str(t or ""))
+        if m:
+            out.add(_norm(m.group(1)))
+    return {n for n in out if n}
+
+
+def _scan_named(sentence: str, allowed: Allowed, srcs: tuple | list, regulatory_ok: bool, own=()) -> list[_Hit]:
     """_scan, or with `regulatory_ok` (the trends and sub-segment sections, which may credit a supporting figure to the public
-    regulatory or statistics body that published it, the content team's rule of 2026-11-20) every hit except such a body."""
+    regulatory or statistics body that published it, the content team's rule of 2026-11-20) every hit except such a body.
+    `own` (normalised names, see subject_names) are never cut: they are the actor of a listed fact."""
     hits = _scan(sentence, allowed, srcs)
     if regulatory_ok:
         hits = [h for h in hits if not regulatory_body(h.name)]
+    if own:
+        hits = [h for h in hits if _norm(_trim_name(h.name)) not in own and _norm(h.name) not in own]
     return hits
 
 
-def attributing_names(sentence: str, allowed: Allowed = EMPTY, srcs: tuple | list = (), regulatory_ok: bool = False) -> list[str]:
+def attributing_names(sentence: str, allowed: Allowed = EMPTY, srcs: tuple | list = (), regulatory_ok: bool = False, own=()) -> list[str]:
     """The outside-source names a sentence carries, for the check (in order, without repeats)."""
     out: list[str] = []
-    for h in _scan_named(sentence, allowed, srcs, regulatory_ok):
+    for h in _scan_named(sentence, allowed, srcs, regulatory_ok, own):
         if h.name not in out:
             out.append(h.name)
     return out
 
 
 def clean_sentence(sentence: str, allowed: Allowed = EMPTY, srcs: tuple | list = (), keep: bool = False,
-                   regulatory_ok: bool = False) -> tuple[str, bool, list[str]]:
+                   regulatory_ok: bool = False, own=()) -> tuple[str, bool, list[str]]:
     """(text, dropped, names): the sentence without its separable attribution clauses (a leading "According to X, ", a trailing
     ", per X", a mid-sentence ", X reported,", "(X, 2026)", "a survey by X"), and `dropped` True when a citation remains that cannot be cut
     out cleanly or what is left is no sentence any more. `keep` (a sentence that carries a link) never reports `dropped`."""
     text, names = sentence.strip(), []
     for _ in range(6):
-        sep = next((h for h in _scan_named(text, allowed, srcs, regulatory_ok)
+        sep = next((h for h in _scan_named(text, allowed, srcs, regulatory_ok, own)
                     if h.mode in ("lead", "trail", "mid", "paren", "byfrom", "pubin", "namein", "leadpub", "namebefore")), None)
         if sep is None:
             break
@@ -431,7 +445,7 @@ def clean_sentence(sentence: str, allowed: Allowed = EMPTY, srcs: tuple | list =
         text = re.sub(r"\s+([,.;])", r"\1", text).strip()
         if sep.start == 0 and text:
             text = text[:1].upper() + text[1:]
-    rest = _scan_named(text, allowed, srcs, regulatory_ok)
+    rest = _scan_named(text, allowed, srcs, regulatory_ok, own)
     names += [h.name for h in rest]
     dropped = bool(rest) or (bool(names) and len(re.findall(r"[A-Za-z0-9]+", text)) < 4)
     return text, (dropped and not keep), names

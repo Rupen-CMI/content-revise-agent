@@ -197,9 +197,9 @@ with fake_chat_json(capture):
     pipeline.run_tier_catalog(ORIENT, ARTICLE, entries(2), LOG)
 check("tier catalog: the prompt embeds all three tier definitions verbatim",
       all(phrase in capture.user for phrase in (
-          "Tier 1 - Direct match: the market's core subject is the blog topic, or a market, product or technology named",
-          "Tier 2 - Adjacent or structural match: the market is directly upstream, downstream, or a component or input of",
-          "Tier 3 - Shared driver or end-use match: the market is a different one, but it is driven by the same underlying",
+          "Tier 1, direct match: the market's core subject is the blog topic, or a market, product or technology the blog names",
+          "Tier 2, adjacent or structural match: the market is directly upstream, downstream, or a component or input of",
+          "Tier 3, shared driver or end-use match: a different market driven by the same demand driver, regulation",
       )))
 
 # ---------------------------------------------- the report that names the article's own market

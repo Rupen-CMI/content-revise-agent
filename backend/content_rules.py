@@ -3,6 +3,7 @@ and no point made twice. Each function is pure and returns the problems it found
 checks.run_checks_v2 turns them into hard checks. Nothing here calls a model."""
 import re
 
+import planning
 import polarity
 import us_states
 import sentsplit
@@ -40,7 +41,7 @@ def _is_us(section: dict) -> bool:
 
 def _is_market(section: dict) -> bool:
     sop = section.get("sop") or []
-    return bool(sop) and sop[0] in {"report_context", "trends", "segmentation", "subsegment", "country_us", "key_players", "conclusion"}
+    return bool(sop) and sop[0] in planning.BODY_TAGS
 
 
 def us_only_problems(sections: list[dict]) -> list[str]:

@@ -36,120 +36,59 @@ actual section headings must be written fresh for this specific article, not cop
 6. Market Participants / Key Players: relevant companies operating in the market; where appropriate, briefly connect their presence, products, technologies, or strategies to the market."""
 
 
-ORIENT_SYSTEM = """You are a senior editor at Coherent Market Insights (CMI), a market research firm. \
-Guest posts on CMI's blog are being rewritten into market-intelligence articles anchored on one CMI market report. \
-Your job in this step is to identify which CMI market the article belongs to and plan the web research. Respond with JSON only."""
+ORIENT_SYSTEM = """You are a senior editor at Coherent Market Insights (CMI), a market research firm. You identify which CMI market a guest article belongs to and plan the web research for it. Respond with JSON only."""
 
-ORIENT_USER = """CMI's report categories: {categories}
+ORIENT_USER = """TASK: identify the one market this article belongs to, tier related markets, list the unbacked claims, and propose long-tail searches.
+
+INPUT:
+CMI's report categories: {categories}
 
 ARTICLE TITLE: {title}
 
 ARTICLE BODY:
 {body}
 
-CLIENT PARAGRAPH (contains a paid backlink; the link stays in the final article and the client is never named there):
+CLIENT PARAGRAPH (holds a paid backlink; the link stays in the final article and the client is never named there):
 {sponsor}
 
-Return JSON with these keys:
-- "topic_summary": one sentence describing what the article is about.
-- "scope_keywords": 8-12 short phrases (1-4 words each) that define the MARKET or INDUSTRY this article's subject belongs \
-to — not a summary of what the article discusses, and not restatements of its topic. Ask yourself: "a market research \
-firm publishes reports on industries; which industry/market does this article's actual subject live inside?" Then give \
-keywords naming THAT market and its scope — the way that market's own segmentation, vendors, and category terms would be \
-named in an industry taxonomy (the kind of terms that appear in a report's table of contents: segment names, product- \
-category names, vendor-category names), not generic adjacent concepts the article happens to mention in passing and \
-not vague marketing/business-fluff phrases ("digital transformation", "customer experience", "innovation", "growth \
-strategy", "best practices") that name no specific industry at all. Every keyword in this list must belong to the ONE \
-market the article's subject actually lives in — not a different, adjacent market that merely shares a workflow, \
-customer base, or a few overlapping vendors with it. A tool from a NEIGHBORING market being mentioned, integrated \
-with, or compared against in the article does not make that neighboring market the article's own scope: e.g. for an \
-article about marketing automation software, a phrase like "CRM integration" or "CRM marketing" must NOT appear here — \
-CRM is a different, separate market (Customer Relationship Management), even though marketing automation tools \
-commonly integrate with it, and letting a CRM-flavored phrase into this list is exactly what pulls "Customer \
-Relationship Management Market" into candidate_markets below, which the next rule explicitly forbids. If a word or \
-phrase names a market distinct from the one the article is actually about, leave it out even if it is real, specific, \
-and accurately describes something the article mentions. If the article names its own market explicitly \
-(e.g. states a market size, CAGR, or says "the X market"), that named market and its direct synonyms/near-synonyms MUST \
-dominate this list — do not let a secondary or incidental detail outrank the article's own stated subject. Favor \
-precision over breadth: a wrong-market keyword is worse than a missing one. \
-Example (format only, not a real market): for an article about "automated invoice processing for accounts payable \
-teams," correct keywords are "invoice automation", "accounts payable software", "AP automation" — NOT "accounting", \
-"finance teams", "enterprise software", or "digital transformation" (too generic/adjacent or pure fluff), and NOT \
-"automation" alone (names no market).
-- "own_market": the single market this article's own subject lives in, named at the article's own level of detail \
-and written as "<Noun Phrase> Market". It is never a broader parent market and never an adjacent or sibling market: \
-for an article about one specific kind of the thing, name that kind, not the whole category it belongs to.
-- "suggested_markets": an object with keys "tier1", "tier2", "tier3", each a list of up to 3 bare market names written \
-"<Noun Phrase> Market" (no segmentation qualifiers), tiering other markets the agent itself suggests for the blog, \
-judged against the blog's subject. Tier 1 - Direct match: the market's core subject is the blog topic, or a market, \
-product or technology named directly in the blog. Tier 2 - Adjacent or structural match: the market is directly \
-upstream, downstream, or a component or input of the blog topic. Tier 3 - Shared driver or end-use match: the market \
-is a different one, but it is driven by the same underlying demand driver, regulation or end-use industry as the \
-blog topic. Tier 1 must start with the own_market; a market appears in one tier only; leave a tier's list empty \
-rather than stretch to fill it with a weak fit.
-- "candidate_markets": 6-8 market names derived from scope_keywords, most fitting first, written as the bare \
-market name a research firm would title a report: "<Noun Phrase> Market", e.g. the style of "Zzz Widget Market" or \
-"Zzz Fastener Market" (placeholder format examples only, not real markets). Do NOT append segmentation qualifiers \
-such as ", By Deployment Type (...)" or ", By End User" — the report catalog is searched by the bare name, and extra \
-words make the exact report fail to match. Use established, broad industry market names that \
-a research firm would publish a report on, not niche or invented ones. Include both the closest specific market and one \
-or two broader parent markets. List ONLY the article's own market and its direct parents — never an adjacent or sibling \
-market, even if the article mentions it or shares customers and data with it (e.g. for an article about marketing \
-automation software, customer relationship management is a different market and does not belong on this list). The \
-retained paragraph's niche must not pull guesses toward a different market — fitting that paragraph in is a later \
-step's job, not this one. Do not reuse any market name that happens to appear elsewhere in this prompt.
-- "bridge_angle": one sentence on how the article's topic naturally connects to the top candidate market.
-- "claims_to_back": up to 3 of the article's OWN factual claims that are stated as fact but not backed by \
-anything inside the article — no source named, no figure given, no example or event behind them (the claims a \
-skeptical reader would challenge: a comparison of two named products, "X suits beginners best", an industry \
-practice asserted as universal, a how-it-works explanation with no source). For each claim return:
-    "id": "C1", "C2", ... in order of appearance in the article;
-    "claim": the claim stated in one sentence. Keep every distinctive word exactly as the article has it — \
-    named products/companies, the comparison being made, the superlative (e.g. "<Product>'s biggest strength \
-    is its simple interface") — do NOT soften or generalize it here; this string must still name the specific \
-    assertion that needs backing.
-    "why": one short phrase on why it needs outside backing (e.g. "product comparison, no source", "industry \
-    assertion, no data").
-    "kind": one of "definition" (what something is), "industry_practice" (how the industry works), \
-    "company_attribute" (a claim about one or more named companies or products), "comparison" (X is better \
-    than / suits / beats Y), "regulatory" (a rule or legal claim).
-    "queries": EXACTLY 2 search-engine queries that could find a page backing, qualifying, or contradicting \
-    THIS claim (an explainer, a reference page, a vendor or product page, a regulator or reviewer page). They \
-    must attack the claim from two different angles with different wording — query 1: the claim's subject and \
-    its key terms as plain keywords; query 2: the kind of page that would settle it, phrased differently from \
-    query 1 (e.g. "<subject> benefits", "<product> features", "<subject> vendors comparison"). Written the way \
-    you'd type into a search engine: 3-7 words, no "OR", no hardcoded year, built around the claim's own \
-    distinctive names — never a vague restatement of its topic. Put double quotes only around ONE multi-word \
-    product or company name that must match exactly; never quote several names in one query (a query that must \
-    contain every quoted name at once finds almost nothing).
-  Skip: claims the article itself already backs with a specific source, figure, or named event; claims stated \
-  inside the CLIENT PARAGRAPH above (the client's own statement; the post carries only its link, so its wording needs no \
-  backing); claims about the MARKET ITSELF (its size, growth rate, segments, regions or the list \
-  of vendors in it): CMI's own report and market evidence cover those, so they must not be extracted here. How firms or \
-  practitioners work, adopt tools or compete in general is NOT the market itself: that stays a claim to extract; \
-  purely subjective opinions the article itself clearly frames as \
-  opinion. If the article makes fewer than 3 unbacked claims, return only those; if none, return []. Order \
-  most-challengeable first."
-- "longtail_candidates": up to 8 long-tail search phrases that business readers of a market-analysis article about \
-  your TOP candidate market would type, built from that market's own ecosystem vocabulary (its typical sub-segments, \
-  deployment modes, end-use audiences, vendor categories, regional dynamics) — the kind of specific phrases a buyer, \
-  an industry analyst or a business decision-maker searches, not what an ordinary consumer would. Each is 3-8 words \
-  in the natural word order a searcher would type, lowercase except proper names, with NO bracket or angle-bracket \
-  placeholders (name the concrete audience, region or alternative). Each carries: "keyword" (the phrase), "intent" \
-  (one of "commercial_review" — choosing which offering or category member to pick; "niche_b2b" — one specific \
-  professional audience or operational use case; "research_b2b" — a landscape/analysis phrase tied to a named segment \
-  or geography; "commercial_pricing" — a cost/fee/pricing phrasing; "vendor_comparison" — two real alternatives \
-  compared), and "why" (one short clause naming the reader intent). No phrase may merely restate the market name \
-  itself (that phrase already exists as the article's primary keyword), none may be generic enough to fit a different \
-  market unchanged, and none may be a consumer how-to or definition. Skip a cluster the market cannot genuinely \
-  support rather than filling it with a formulaic phrase."""
+RULES
+1. "scope_keywords": 8-12 short phrases (1-4 words) naming the ONE market the article's subject lives in, in that market's own taxonomy: segment names, product-category names, vendor-category names (the terms of a report's table of contents).
+2. Every scope keyword belongs to that one market. Leave out a neighbouring market's terms even when the article mentions, integrates with or compares against that market (for marketing automation software, "CRM integration" is out: CRM is a separate market).
+3. Leave out generic fluff ("digital transformation", "customer experience", "best practices") and one-word terms that name no market ("automation").
+4. If the article names its own market (a market size, a CAGR, "the X market"), that market and its synonyms dominate the list.
+5. A missing keyword is better than a wrong-market keyword.
+6. "own_market": the single market the article's own subject lives in, written "<Noun Phrase> Market", at the article's own level of detail. Never a broader parent or a sibling market: for an article about one kind of thing, name that kind.
+7. "suggested_markets": an object with keys "tier1", "tier2", "tier3", each a list of up to 3 bare market names ("<Noun Phrase> Market", no segmentation qualifiers), judged against the blog's subject.
+   - tier1, direct match: the market's core subject is the blog topic, or a market, product or technology the blog names directly. Tier 1 starts with the own_market.
+   - tier2, adjacent or structural match: the market is directly upstream, downstream, or a component or input of the blog topic.
+   - tier3, shared driver or end-use match: a different market driven by the same demand driver, regulation or end-use industry as the blog topic.
+   - A market appears in one tier only. Leave a tier empty rather than fill it with a weak fit.
+8. "candidate_markets": 6-8 market names derived from scope_keywords, best fit first, each the bare title of a report: "<Noun Phrase> Market". No segmentation qualifiers (", By End User"): the catalog is searched by bare name. Use established, broad industry names, not niche or invented ones. Include the closest specific market and one or two broader parents. Never list an adjacent or sibling market. The client paragraph's niche never pulls a guess toward another market. Never reuse a market name that appears elsewhere in this prompt.
+9. "bridge_angle": one sentence on how the article's topic connects to the top candidate market.
+10. "claims_to_back": up to 3 of the article's OWN claims stated as fact with nothing inside the article behind them (no source, figure, example or event): the claims a skeptical reader would challenge. Most challengeable first. Fewer than 3 is fine; none gives []. Each claim has:
+   - "id": "C1", "C2", ... in order of appearance.
+   - "claim": one sentence. Keep every distinctive word as the article has it: product and company names, the comparison, the superlative. Never soften or generalize it.
+   - "why": a short phrase.
+   - "kind": one of "definition", "industry_practice", "company_attribute" (named companies or products), "comparison" (X is better than, suits or beats Y), "regulatory".
+   - "queries": EXACTLY 2 search queries, 3-7 words each, typed as a person would, no "OR", no year, built on the claim's own distinctive names. Query 1: the claim's subject and key terms as plain keywords. Query 2: the kind of page that would settle it, worded differently (e.g. "<subject> benefits", "<product> features"). Double quotes only around ONE multi-word product or company name; never quote several names in one query.
+11. Skip these claims: any the article already backs with a source, figure or named event; any inside the CLIENT PARAGRAPH; any about the market itself (size, growth, segments, regions, vendor list), which CMI's report covers; subjective opinions the article frames as opinion. How firms work, adopt tools or compete in general is NOT the market itself: extract it.
+12. "longtail_candidates": up to 8 long-tail search phrases that business readers of an article about your TOP candidate market would type, built from that market's own vocabulary (sub-segments, deployment modes, end-use audiences, vendor categories, regional dynamics). Each phrase is 3-8 words, natural word order, lowercase except proper names, with no bracket placeholders (name the concrete audience, region or alternative). Each has "keyword", "intent" and "why" (one short clause on the reader's intent). "intent" is one of:
+   - "commercial_review": choosing which offering or category member to pick
+   - "niche_b2b": one professional audience or operational use case
+   - "research_b2b": a landscape or analysis phrase tied to a named segment or geography
+   - "commercial_pricing": a cost, fee or pricing phrasing
+   - "vendor_comparison": two real alternatives compared
+13. No long-tail phrase restates the market name, fits a different market unchanged, or is a consumer how-to or definition. Skip a cluster the market cannot support.
+
+OUTPUT: a JSON object with the keys "topic_summary" (one sentence on what the article is about), "scope_keywords", "own_market", "suggested_markets", "candidate_markets", "bridge_angle", "claims_to_back", "longtail_candidates"."""
 
 
-TIER_CATALOG_SYSTEM = """You are a senior editor at Coherent Market Insights (CMI), placing the firm's market research reports \
-against a blog topic so the reports best relevant to that blog are found first. Judge each report on the market it covers. \
-Respond with JSON only."""
+TIER_CATALOG_SYSTEM = """You are a senior editor at Coherent Market Insights (CMI). You place the firm's market research reports against a blog topic so the most relevant reports are found first. Respond with JSON only."""
 
-TIER_CATALOG_USER = """BLOG TITLE: {title}
+TIER_CATALOG_USER = """TASK: place every numbered CMI report in a tier against the blog topic.
+
+INPUT:
+BLOG TITLE: {title}
 
 BLOG TOPIC: {topic_summary}
 
@@ -158,26 +97,18 @@ INTENDED BRIDGE ANGLE: {bridge_angle}
 CMI REPORT CANDIDATES (each is a numbered market research report):
 {candidates}
 
-For EACH numbered report, decide which tier it belongs in, judged against the blog topic:
-- Tier 1 - Direct match: the market's core subject is the blog topic, or a market, product or technology named \
-directly in the blog.
-- Tier 2 - Adjacent or structural match: the market is directly upstream, downstream, or a component or input of \
-the blog topic.
-- Tier 3 - Shared driver or end-use match: the market is a different one, but it is driven by the same underlying \
-demand driver, regulation or end-use industry as the blog topic.
-A report whose market is exactly the one the blog is about is Tier 1. \
-Place every report in tier 1, 2 or 3, except tier 0, used ONLY when the report's market has no real tie to the \
-blog topic — a report that merely shares a word with the topic is 0. Judge by what the report's market IS, not by \
-the words in its name.
+RULES
+1. Judge each report by what its market IS, not by the words in its name.
+2. Tier 1, direct match: the market's core subject is the blog topic, or a market, product or technology the blog names directly. A report whose market is exactly the blog's subject is Tier 1.
+3. Tier 2, adjacent or structural match: the market is directly upstream, downstream, or a component or input of the blog topic.
+4. Tier 3, shared driver or end-use match: a different market driven by the same demand driver, regulation or end-use industry as the blog topic.
+5. Tier 0 only when the report's market has no real tie to the blog topic. A report that merely shares a word with the topic is 0.
+6. Place every report in exactly one tier.
 
-Return JSON in exactly this shape: {{"tiers": [{{"id": <number>, "tier": <0, 1, 2 or 3>}}]}}"""
+OUTPUT: {{"tiers": [{{"id": <number>, "tier": <0, 1, 2 or 3>}}]}}"""
 
 
-SEARCH_QUERIES_SYSTEM = """You are a research assistant helping a market-intelligence editor at Coherent Market \
-Insights (CMI) find recent, real news coverage for a CONFIRMED market (already chosen by a human editor — not your \
-decision). Your only job is to write web search engine queries likely to surface genuine recent news about this \
-market: product launches, acquisitions, funding rounds, partnerships, regulations, or other concrete developments \
-involving companies in this space. Respond with JSON only."""
+SEARCH_QUERIES_SYSTEM = """You are a research assistant at Coherent Market Insights (CMI). A human editor has already confirmed the market. Write web search queries that surface genuine recent news about it: product launches, acquisitions, funding rounds, partnerships, regulations and other concrete developments involving companies in this space. Respond with JSON only."""
 
 SEARCH_QUERIES_USER = """TODAY'S DATE: {today}
 CONFIRMED MARKET: {market_name}
@@ -263,8 +194,7 @@ TOPIC TERMS — also list the vocabulary that headlines and summaries of REAL ne
 a journalist uses for its technology, its activities, its products or services, and what its vendors and buyers do. A \
 filter later keeps a news item only if it uses one of these terms or names the market itself, so they decide what news \
 can reach the article at all. Give 10 to 16 terms of 1 to 3 words, lowercase, covering the market's different \
-segments and the alternate names the coverage uses (format only, placeholder not a real market: for a "Zzz Widget \
-Services" market: "zzz widget", "widget maker", "widget supply", "widget testing"). Never a word that appears in \
+segments and the alternate names the coverage uses. Never a word that appears in \
 news about almost any technology company ("ai", "data", "cloud", "software", "platform", "digital", "security", \
 "enterprise", "market") standing alone: pair it with the word that makes it specific to this market, or leave it out.
 
@@ -282,69 +212,48 @@ _QUERY_RULES_SHARED = (SEARCH_QUERIES_USER[_QUERY_RULES_FROM:_QUERY_RULES_TO]
                        .replace("For every category except key players", "For every section except key players"))
 
 # the SOURCE GROUPS and TOPIC TERMS blocks that close the shared rules (the natural rules need them too)
-_SOURCE_AND_TERMS = SEARCH_QUERIES_USER[SEARCH_QUERIES_USER.index("SOURCE GROUPS —"):_QUERY_RULES_TO]
+_SOURCE_AND_TERMS = """SOURCE GROUPS — choose the 1 to 3 curated groups of trade-press and regulator websites that cover this market's industry (the industry the market lives in, not the article's topic), most relevant first. Fewer beats a loosely related group. Each line is "id: what it covers".
+{source_group_menu}
+
+TOPIC TERMS — list 10 to 16 terms (1 to 3 words, lowercase) that headlines about REAL news in this market contain: its technology, activities, products or services, and what its vendors and buyers do, across its segments and the alternate names coverage uses. A later filter keeps a news item only if it uses one of these terms or names the market. Never a word that stands alone in news about almost any technology company ("ai", "data", "cloud", "software", "platform", "digital", "security", "enterprise", "market"): pair it with a market-specific word or leave it out.
+"""
 
 # One definition of evidence, in the same words wherever the model is told what to look for (the section query rules, the intro and
 # the targets of the query prompt) and what to keep (SELECT's section rules and test 3). No braces: it is inserted into templates.
-EVIDENCE_DEFINITION = ("Evidence is a measured statistic about the market (a figure someone counted: sales, units, installations, "
-                       "adoption, spending) or a dated market development by a named company or body (a launch, acquisition, "
-                       "partnership, opening, contract award, investment, approval or expansion). Not evidence: a person's preference "
-                       "or celebrity routine, an endorsement, a recommendation or ranking list, advice or how-to, an opinion piece, "
-                       "or a publication describing itself.")
+EVIDENCE_DEFINITION = ("Evidence is a measured statistic about the market (a counted figure: sales, units, installations, adoption, "
+                       "spending) or a dated market development by a named company or body (a launch, acquisition, partnership, "
+                       "opening, contract award, investment, approval or expansion). Not evidence: a person's preference or celebrity "
+                       "routine, an endorsement, a recommendation or ranking list, advice or how-to, an opinion piece, or a publication "
+                       "describing itself.")
 
 # The natural-query rules (config.QUERY_STYLE "natural", the default): the old "anchor phrase in quotes + one or two words"
 # shape produced stiff strings that landed few results, so every rule now pushes the queries toward what a journalist's
 # headline or a person's news search would contain. The rules that still hold from the shared block above are kept here
 # verbatim (no "OR", no "Market" in a quoted phrase, no research-firm report pages).
-_QUERY_RULES_NATURAL = """Every query reads like what a journalist's headline or a person's news search would contain, so the \
-engine finds real coverage. Follow these rules, learned from real search failures:
-- Plain, everyday wording: common synonyms of the market and its categories the way real coverage names them ("home EV charger \
-installation", "banks hiring translation services", "Asana new AI features", "CHO cell line antibody production deal"), not \
-the report's own segmentation vocabulary.
-- 3 to 7 words. Where it helps, one concrete news-angle word: launch, acquires, partnership, funding, expands, opens, \
-rollout, contract, survey, sales rise.
-- Double quotes only around a true multi-word name that must stay together — a company or a product name. Never around the \
-whole market name or a category phrase.
-- Vary the wording across a section's queries so they do not return the same pages.
-- U.S. queries name the U.S. naturally: "US", "American", or a U.S. state or agency where it fits.
-- Never use "OR" in a query — a search engine treats each OR branch as a fully independent search, so "launches OR \
-unveils OR service" can return results matching only "service", drifting completely off-topic.
-- Do not use the word "Market" as part of a quoted phrase (research firms title their own report PR pages "<X> \
-Market ... Trend/Analyst", and including it invites exactly that kind of page back as a "result").
-- Never search for a research firm's own report, analyst deck, or report-listing page (titles like "<X> \
-Market Size, Share, Growth, Trends, Forecast") — those are rival research firms' own marketing pages, not reported \
-news. No market-size wording ("market size", "share", "CAGR", "forecast") in a query either: sizing is the CMI report's \
-own job, and the wording only invites those pages.
-- No years ("2025", "2026") and no explainer words ("what is", "guide", "overview", "trends", "benefits") in the query \
-text — a literal year acts as a filter that just as often excludes fresh coverage, and explainer words invite glossary \
-and how-to pages, which are not evidence that anything actually happened.
+_QUERY_RULES_NATURAL = """RULES for every query:
+1. Write it as a journalist's headline or a person's news search would read, in everyday words: the synonyms real coverage uses for the market and its categories, not the report's segmentation vocabulary.
+2. 3 to 7 words, plus where it helps one news word: launch, acquires, partnership, funding, expands, opens, rollout, contract, survey, sales rise.
+3. Double quotes only around a company or product name that must stay together. Never around the market name or a category phrase.
+4. Vary the wording within a section so its queries return different pages.
+5. U.S. queries name the U.S. naturally: "US", "American", or a U.S. state or agency.
+6. Never use "OR". Never use the word "Market" inside a quoted phrase.
+7. Never search for a research firm's report, analyst deck or report-listing page ("<X> Market Size, Share, Growth, Trends, Forecast"). No market-size wording ("market size", "share", "CAGR", "forecast"): sizing is the CMI report's job.
+8. No years ("2025", "2026") and no explainer words ("what is", "guide", "overview", "trends", "benefits").
 
-ANCHORING (trends and sub-segment queries). Every trends and sub-segment query names the market's own product, service, \
-technology or category: the thing this market sells or does, in the words coverage uses for it. A query built from a \
-driver's cause alone (a social problem, a buyer group's situation, a broad industry's mood) finds news about that cause, \
-not about this market. Test each query before you keep it: would a headline that matches every word of it be news about THIS \
-market? If it could just as well be about the wider industry or a neighbouring market, rewrite it around the market's own \
-product.
+ANCHORING (trends and sub-segment queries). Name the market's own product, service, technology or category, in the words coverage uses for it. A query built from a driver's cause alone (a social problem, a buyer group's situation, an industry's mood) finds news about the cause, not this market. Test each query: would a headline matching every word of it be news about THIS market, not the wider industry or a neighbouring market? If not, rewrite it around the market's own product.
 
-EVIDENCE KINDS (trends and sub-segments). The article backs each trend and each sub-segment with one of two kinds of \
-evidence, and each query looks for one kind:
-- STATISTIC query: a measured figure about the market's product or category (adoption, usage, uptake, volume, spending, \
-production, enrolment, installations, sales) as government bodies, regulators, industry associations, research institutions \
-and official statistics publish it, and as news reports it. The query names the product or category plus one figure word \
-(survey, data, percent, rate, rises, record, figures) or the kind of body that publishes the figure (association, agency, \
-ministry, department, regulator). Never "statistics" or "facts" (those words return list pages that copy figures without a \
-source), and never a rival research firm or its report.
-- INSTANCE query: a real-world event that shows the driver at work in this market (a launch, contract, rollout, programme, \
-regulation taking effect, investment, partnership), with the product or category plus one news word."""
+EVIDENCE KINDS (trends and sub-segments). Each query looks for one of two kinds of evidence:
+- STATISTIC query: a measured figure about the market's product or category (adoption, usage, uptake, volume, spending, production, enrolment, installations, sales) as government bodies, regulators, industry associations, research institutions and official statistics publish it, or as news reports it. Write the product or category plus one figure word (survey, data, percent, rate, rises, record, figures) or one kind of publishing body (association, agency, ministry, department, regulator). Never "statistics" or "facts" (they return list pages with unsourced figures). Never a rival research firm or its report.
+- INSTANCE query: a real-world event that shows the driver at work in this market (a launch, contract, rollout, programme, regulation taking effect, investment, partnership). Write the product or category plus one news word."""
 
-_QUERY_RULES_NATURAL += "\n\nEVIDENCE DEFINED. " + EVIDENCE_DEFINITION + " Every query looks for one of the two kinds above and for nothing that is listed as not evidence."
+_QUERY_RULES_NATURAL += "\n\nEVIDENCE DEFINED. " + EVIDENCE_DEFINITION + " Every query looks for one of the two kinds above and for nothing listed as not evidence."
 
 _QUERY_RULES_NATURAL += (
-    "\n\nWRITE EACH TRENDS AND SUB-SEGMENT QUERY AS AN ANALYST OR A JOURNALIST WOULD TYPE IT to find one thing: a figure (what "
-    "sold, how many were installed or shipped, what percent of buyers did it) or a recent development (a named company or body "
-    "launching, acquiring, opening, signing, investing, expanding). The product the way the trade says it, then one figure word "
-    "(sales, shipments, installations, percent, rose, record) or one action word (launches, acquires, opens, signs, invests, "
-    "expands, wins). Never market size, market share, forecast or report wording, and no advice words (how to, best, guide).")
+    "\n\nWRITE EACH TRENDS AND SUB-SEGMENT QUERY AS AN ANALYST OR A JOURNALIST WOULD TYPE IT, to find one figure (what sold, how many "
+    "were installed or shipped, what percent of buyers did it) or one recent development (a named company or body launching, "
+    "acquiring, opening, signing, investing, expanding). Write the product as the trade says it, then one figure word (sales, "
+    "shipments, installations, percent, rose, record) or one action word (launches, acquires, opens, signs, invests, expands, wins). "
+    "Never market size, share, forecast or report wording. No advice words (how to, best, guide).")
 
 # The per-section intro and the Return shape differ by style: in the natural style the model writes the U.S. and
 # key-player queries too (the code-built shapes stand in when it returns none for a section); in the terse style it does
@@ -356,26 +265,15 @@ news that shows it happening. A target is never text to paste into a query: turn
 The two fixed sub-segments listed under SUB-SEGMENTS are already chosen (the CMI report's own leading categories), and their \
 queries are written here too, per sub-segment: for EACH one write exactly the number of queries its block names, each built \
 from the category in the everyday words a news headline about that category would use — a common synonym, or the plain \
-product, service or activity ("banking translation services", "home EV charger installation", "CHO antibody cell line") — \
+product, service or activity, \
 plus at most one or two plain words for the kind of development. Never the literal "<category> <market> demand" shape: \
 queries built that way from the category's report name matched almost no real headline, because headlines do not talk like \
 a report. No double quotes around more than the category phrase itself. Return them under the "subsegment" key, one entry \
 per sub-segment keyed by the sub-segment's name exactly as its block prints it."""
 
-_INTRO_NATURAL = """The article's sections each need their own recent, real news, and you write the queries for every one of them: the \
-trends, the two fixed sub-segments, the U.S., the key players and the market as a whole. For EACH section below write the \
-queries named for it, built from that section's TARGETS: the targets say what the CMI report states there, so the news you \
-look for is news that shows it happening in this market. A target is never text to paste into a query, nor a topic to search \
-in its own right: find the market's own product, service or technology it acts on, and write that in the everyday words a \
-journalist's headline or a person's news search would use (see ANCHORING and EVIDENCE KINDS below).
+_INTRO_NATURAL = """TASK: write the web search queries for every section below (the trends, the two fixed sub-segments, the U.S., the key players and the market as a whole), each built from that section's TARGETS, so the news found shows what the CMI report states there happening in this market. A target is never text to paste into a query, nor a topic to search on its own: find the market's own product, service or technology it acts on and write that in everyday words (see ANCHORING and EVIDENCE KINDS below).
 
-The two fixed sub-segments listed under SUB-SEGMENTS are already chosen (the CMI report's own leading categories), and their \
-queries are written here too, per sub-segment: for EACH one write exactly the number of queries its block names, each naming \
-the category the way a news headline about it would — a plain everyday phrase such as "home EV charger installation", \
-"banks hiring translation services" or "CHO cell line antibody production" — plus, where it helps, one word for the kind of \
-news. Never the literal "<category> <market> demand" shape: queries built that way from the category's report name matched \
-almost no real headline, because headlines do not talk like a report. Return them under the "subsegment" key, one entry \
-per sub-segment keyed by the sub-segment's name exactly as its block prints it."""
+The two fixed sub-segments under SUB-SEGMENTS are the CMI report's own leading categories. For EACH write exactly the number of queries its block names, naming the category the way a news headline would plus, where it helps, one news word. Never the literal "<category> <market> demand" shape: report-style names match no real headline. Return them under the "subsegment" key, one entry per sub-segment, keyed by the name exactly as its block prints it."""
 _INTRO_NATURAL += "\n\nThe news you look for is evidence. " + EVIDENCE_DEFINITION
 
 _RETURN_TERSE = """Return JSON, the queries grouped by section: {{"queries": {{"trends": ["<query>", ...], "subsegment": \
@@ -388,7 +286,7 @@ an adoption), and the queries of one section look in different directions. Follo
 search failures:
 """ + _QUERY_RULES_SHARED
 
-_RETURN_NATURAL = """Return JSON, the queries grouped by section: {{"queries": {{"trends": ["<query>", ...], "subsegment": \
+_RETURN_NATURAL = """OUTPUT: JSON, the queries grouped by section: {{"queries": {{"trends": ["<query>", ...], "subsegment": \
 {{"<sub-segment name>": ["<query>", ...]}}, "us": ["<query>", ...], "key_players": ["<query>", ...], \
 "market": ["<query>", ...]}}, "source_groups": ["<group id>", ...], "topic_terms": ["<term 1>", "<term 2>", ...]}}"""
 
@@ -399,13 +297,17 @@ _RULES_NATURAL = _QUERY_RULES_NATURAL + "\n\n" + _SOURCE_AND_TERMS
 def _section_queries_user(natural: bool) -> str:
     """The Evidence step's section query prompt in one style: natural (every section's queries written by the model, the
     natural-query rules) or terse (the previous stiff anchored rules, no U.S./key-player blocks — code builds those)."""
+    scope = (
+        "SCOPE: the CONFIRMED MARKET is the only subject. Write for the market as a whole and for its sections below; narrow to one "
+        "product, feature or use case only where that IS the market." if natural else
+        "SCOPE: the CONFIRMED MARKET above is the only subject. Write queries for that market as a whole and for its sections below, "
+        "and do not narrow to one product, feature or use case unless that IS the market.")
     return f"""TODAY'S DATE: {{today}}
 CONFIRMED MARKET: {{market_name}}
 KNOWN COMPANIES IN THIS MARKET (from the confirmed CMI report, if any): {{key_players}}
 MARKET SEGMENTS (from the confirmed CMI report, if any): {{segments}}
 
-SCOPE: the CONFIRMED MARKET above is the only subject. Write queries for that market as a whole and for its sections below, \
-and do not narrow to one product, feature or use case unless that IS the market.
+{scope}
 
 {_INTRO_NATURAL if natural else _INTRO_TERSE}
 {{section_targets}}
@@ -423,158 +325,85 @@ def section_queries_user() -> str:
     return SEARCH_SECTION_QUERIES_TERSE_USER if config.QUERY_STYLE == "terse" else SEARCH_SECTION_QUERIES_NATURAL_USER
 
 
-SELECT_SYSTEM = """You are a senior market-intelligence editor at Coherent Market Insights (CMI). \
-The market/report for this article has already been confirmed by a human editor — your only job here is to select \
-reliable supporting evidence from web search results. Respond with JSON only."""
+SELECT_SYSTEM = """You are a senior market-intelligence editor at Coherent Market Insights (CMI). A human editor has already confirmed the market. Select reliable supporting evidence from web search results. Respond with JSON only."""
 
-SELECT_USER = """ARTICLE TITLE: {title}
+SELECT_USER = """TASK: from the web search results below, select the evidence that supports a CMI market article, and back the article's claims, subheading questions and report claims from their own result pools.
+
+INPUT
+ARTICLE TITLE: {title}
 ARTICLE TOPIC: {topic_summary}
 INTENDED ANGLE: {bridge_angle}
-(INTENDED ANGLE was written in an earlier step, before a human confirmed the market below, and may describe or name a \
-different market than CONFIRMED CMI REPORT — if the two disagree, CONFIRMED CMI REPORT is authoritative and the only \
-market search results are judged against; treat INTENDED ANGLE only as background on why the article was written, \
-never as evidence of which market this is actually about.)
+(Background only. It was written before the market was confirmed and may name a different market. If it disagrees with CONFIRMED CMI REPORT, the report is authoritative and the only market results are judged against.)
 
-CLIENT PARAGRAPH (its backlink stays in the final article and the client is never named there):
+CLIENT PARAGRAPH (its backlink stays in the article; the client is never named there):
 {sponsor}
 
-CONFIRMED CMI REPORT (already chosen by a human editor — not your decision):
+CONFIRMED CMI REPORT (chosen by a human editor):
 {report_name}
 
-CATEGORIES INSIDE THIS MARKET (the report's own segment names and this market's topic vocabulary — a result about one \
-of these belongs to THIS market, not to a related one):
+CATEGORIES INSIDE THIS MARKET (the report's segment names and the market's topic vocabulary; a result about one belongs to THIS market, not a related one):
 {market_categories}
 
 WEB SEARCH RESULTS:
 {hits}
 
-CLAIMS FROM THE ORIGINAL ARTICLE (each states something as fact that the article did not back itself; your \
-first job here is deciding whether the results in the pool below give each one real outside backing):
+CLAIMS FROM THE ORIGINAL ARTICLE (each is stated as fact without backing; decide whether the results below give it real outside backing):
 {claims_block}
 
-SEARCH RESULTS FOR THOSE CLAIMS (each was retrieved by searching for one claim — the "(for: Cn)" tag says \
-which claim a result belongs to; the P-number is its id):
+SEARCH RESULTS FOR THOSE CLAIMS ("(for: Cn)" names the claim; the P-number is the id):
 {claim_pool}
 
-SUBHEADING QUESTIONS (real, commonly-searched questions about this market, already chosen to become their own \
-sections — each needs a short, direct answer backed by real evidence, not just the writer's own words):
+SUBHEADING QUESTIONS (common searches about this market, each becoming a section that needs a short direct answer backed by real evidence):
 {questions_block}
 
-SEARCH RESULTS FOR THOSE QUESTIONS (each was retrieved by searching for one question — the "(for: Qn)" tag says \
-which question a result answers; the PQ-number is its id):
+SEARCH RESULTS FOR THOSE QUESTIONS ("(for: Qn)" names the question; the PQ-number is the id):
 {question_pool}
 
-REPORT CLAIMS (specific, checkable statements the CMI report itself makes about a market trend, a sub-segment, or the \
-U.S. market — your job here is finding independent, outside evidence that corroborates each one, strengthening what the \
-report already says with a real named source; never evidence that would contradict it, since the report's own figures and \
-claims are authoritative):
+REPORT CLAIMS (checkable statements the CMI report makes about a trend, a sub-segment or the U.S.; find independent outside evidence that corroborates each. Never evidence that contradicts the report: its figures and claims are authoritative):
 {report_claims_block}
 
-SEARCH RESULTS FOR THOSE REPORT CLAIMS (each was retrieved by searching for one report claim — the "(for: RCn)" tag says \
-which claim a result corroborates; the PR-number is its id):
+SEARCH RESULTS FOR THOSE REPORT CLAIMS ("(for: RCn)" names the claim; the PR-number is the id):
 {report_claim_pool}
 
 {second_pass}
-Task: from the web results, select up to {max_selected} that pass ALL of these tests — a result that fails any one of them must \
-be rejected, not merely scored lower:
-1. Genuinely about THIS confirmed market specifically, not a result that merely shares a few words with it (a result \
-about a different, related, or broader market is a wrong-market result, not a weak match — reject it, do not include \
-it as "context"). A single word from the market's name taken on its own does not make a result relevant: for a market named \
-"Zzz Widget Platform" (placeholder, not a real market), a page about what a "platform" is, or what a "widget" is, is not \
-about that market. A result about a product category, segment, technology, vendor or use case WITHIN this market does \
-count as this market, not as a related one: marketing automation or SEO tools are part of digital marketing software; \
-Jira or sprint-planning tools are part of project management software; a CMO-level story about marketing budgets that \
-names no software is not (it is generic marketing news, not a category inside this market). Reject a different or \
-broader market; never reject a product category inside this one for being "merely related" to it.
-2. Credible: a named publication reporting news, or a named company/analyst making a specific, attributed statement — \
-not an anonymous listicle, content-farm roundup, or SEO filler page. Reject any page whose title or framing is itself \
-a market-report advertisement — "<Market> Size, Share, Growth, Trends, Forecast [to/by] <year>", "<Market> Analysis \
-[2020s year range]", or similar — regardless of which site hosts it: that pattern means the page IS a rival research \
-firm's own report listing, a company directory, or an index of other articles, not a reported event, even when the \
-host itself is not on a known-blocked list.
-3. Concrete, not generic: the result must report something that HAPPENED or a specific figure (a company's product \
-launch, an acquisition, a funding round, a named regulation taking effect, a specific adoption statistic) — reject \
-vague trend-washing ("the market is growing", "companies are investing in AI") that could apply to almost any market and \
-adds nothing a reader doesn't already assume. Reject anything that DEFINES or EXPLAINS a concept instead of reporting \
-an event: dictionary or encyclopedia entries, "what is X" / "meaning of X" / "types of X" / glossary / tutorial / \
-guide pages, and any page whose first sentence is a definition. Explaining the subject is the article's job, not a \
-source's — a source earns a place only by telling the reader what happened. Each selected item must state a \
-finding: a figure, a named event, or a specific claim someone made. Saying what a study, survey, report or site \
-covers is not a finding — if the fact would still be just as true and just as intact after the publication's name \
-and topic in it were swapped for another publication's, it describes coverage and carries no finding, so reject it.
-   Evidence, in one definition for the whole article: """ + EVIDENCE_DEFINITION + """ Reject what is not evidence, however favourable or on topic.
-   Market sizing is not evidence either: reject any result whose fact is the size, forecast, growth rate or share of a market \
-or industry, whoever states it — a research firm, a blog or news page quoting one, or a vendor's own report — for any \
-year of the figure, including an earlier one, and for any other firm's own estimate of the same market. CMI's report is \
-the only source of market sizing in the article, and a second figure for the same market would contradict it.
-4. Actually usable in the final draft: ask yourself "would this specific fact, cited by name, strengthen the Market \
-Trends, a segment's demand (why a category is growing or being adopted), U.S. analysis, or Key Players section of the article a reader is about to receive?" — if a fact is true but \
-would not actually improve a single sentence of that article, do not select it just because it is on-topic. The article carries only favourable developments: reject a result whose finding is a restraint, challenge, risk, loss, decline, penalty, shutdown, dispute or any other setback for the market or its companies, however concrete it is.
-Reject listicles, product promotions, how-to guides, and anything about a different market. It is fine to select fewer \
-than {max_selected}, or none, if few results pass all four tests — do not pad with weak, generic, or off-topic results to reach a \
-higher count; a shorter list of results that each genuinely earn their place beats a longer list padded with filler. \
-For each selected result write two fields. "fact": one factual sentence stating only what the result says, with whoever acts (a company, a regulator, a survey's authors) as its subject and an active verb, in precise, formal wording. \
-"detail": one or two more sentences, taken only from the result text shown above, giving the specifics a writer needs \
-to explain and back the fact (amounts, figures, named people or companies, dates, a stated reason or a quote, and the limits of a study or pilot: its sample, scope, stage or region). If the \
-result shows nothing beyond the fact (a bare headline), set "detail" to an empty string. In both fields, do not add, \
-infer, or round any number: a figure that does not appear in the result's own text must not appear in your output.
+RULES
 
-Each result above is tagged DATED (with its publish date, already checked to be recent) or UNDATED (an ordinary web \
-page with no verifiable publish date, so nothing about it is known to be current). A fact used for "trends" is a claim \
-about what is CURRENTLY happening in this market, so its source must be DATED — an UNDATED result must never include \
-"trends" in its use_for, no matter how relevant it reads; a DATED result is eligible for "trends" only when it shows a direction the market is moving in (a shift in technology, \
-demand, adoption, investment or competition), never on its date alone: an isolated dated event that points to no direction is \
-tagged "players" or "context" instead. An \
-UNDATED result is selected only if it states a concrete, citable fact about THIS market that passes all four tests \
-above (never a definition or explanation), and then only with use_for ["context"], or ["us"] when its finding is \
-specifically about the U.S. market. When in doubt about an UNDATED result, leave it out. The article's U.S. paragraph \
-is written from U.S. facts alone and has no other source: when results marked "found by the U.S. search" state a \
-real U.S. finding, select the best of them, up to three, with use_for ["us"].
+JOB 1: MARKET EVIDENCE. Select up to {max_selected} results that pass ALL four tests. A result that fails any one is rejected, not scored lower. Selecting fewer than {max_selected}, or none, is fine; never pad with weak, generic or off-topic results.
+1. ABOUT THIS MARKET. The result is about the confirmed market, not one that merely shares a few words with it. A result about a different, related, or broader market is a wrong-market result, not a weak match: reject it, never include it as "context". One word of the market's name alone does not make a result relevant. A result about a product category, segment, technology, vendor or use case within this market counts as this market; generic news about the buyers' wider industry that names none of these does not. Reject a different or broader market; never reject a product category inside this one for being "merely related".
+2. CREDIBLE. A named publication reporting news, or a named company or analyst making a specific attributed statement. Reject anonymous listicles, content-farm roundups and SEO filler. Reject any page whose title or framing is a market-report advertisement ("<Market> Size, Share, Growth, Trends, Forecast [to/by] <year>", "<Market> Analysis [year range]") on any host: it is a rival research firm's report listing, a company directory or an index of articles, not a reported event.
+3. CONCRETE. The result reports something that HAPPENED or a specific figure (a launch, acquisition, funding round, named regulation taking effect, adoption statistic). Reject vague trend-washing ("the market is growing", "companies are investing in AI"). Reject anything that defines or explains a concept instead of reporting an event: dictionary or encyclopedia entries, "what is X" / "meaning of X" / "types of X" pages, glossaries, tutorials, guides, any page whose first sentence is a definition. Each selected item states a finding: a figure, a named event or a specific claim someone made. Saying what a study, survey, report or site covers is not a finding: if the fact stays just as true after swapping the publication's name and topic, it describes coverage, so reject it.
+   Evidence, one definition for the whole article: """ + EVIDENCE_DEFINITION + """ Reject what is not evidence, however favourable or on topic.
+   Market sizing is not evidence: reject any result whose fact is the size, forecast, growth rate or share of a market or industry, whoever states it (a research firm, a blog or news page quoting one, a vendor's report), for any year, including another firm's estimate of the same market. CMI's report is the only source of market sizing in the article.
+4. USABLE. Would this fact, cited by name, strengthen the Market Trends, a segment's demand (why a category is growing or being adopted), U.S. analysis, or Key Players section? If it would not improve a sentence there, reject it even if on topic. The article carries only favourable developments: reject a result whose finding is a restraint, challenge, risk, loss, decline, penalty, shutdown, dispute or other setback for the market or its companies, however concrete.
+Also reject listicles, product promotions, how-to guides and anything about a different market.
 
-use_for is a LIST: one fact can support more than one part of the article, so list at most TWO sections it genuinely supports, \
-most important first (the FIRST tag is the one section the writer will build it into), and nothing it does not truly earn. For example, a named company's acquisition is a "players" \
-fact, and it is ALSO a "trends" fact if it illustrates a direction the market is moving in (consolidation, AI adoption, \
-platform partnerships). The section tag has a hard rule of its own: a fact earns the "players" tag only when it shows a \
-company changing or competing in the market through its own actions — a launch, a partnership, an acquisition or an \
-integration, an expansion into the market. A recognition (an award, a ranking, an honour) or a personnel change \
-(an appointment, a departure, a leadership reshuffle) does not earn it, however concrete the company and its name \
-are: the key-players section exists to show what each player does, how it competes, how it changes the market, what \
-buyers and its rivals now face — so select such a fact under another section's tag only, or not at all. Use "us" \
-only for a fact specifically about the U.S. market; a fact about one U.S. state (Texas, California, New York, ...) \
-is a U.S. fact too. The article needs three distinct \
-market trends, each examined in depth and so backed by two or three facts (prefer a named organisation, study, launch, policy or deal with its date and its figure; the three trends must differ from one another, so where the results allow it the trends facts span different directions, such as technology or product change, buyer demand and adoption, and investment or competitive moves), a U.S. paragraph, and a key-players section, so when the results allow it, make sure your selection \
-gives each of those a real supply of facts — do not label every fact the same way just because they all name a company.
+For each selected result write:
+- "fact": one factual sentence stating only what the result says, with whoever acts (a company, a regulator, a survey's authors) as subject and an active verb, in precise, formal wording. When a company states its own result, make the result itself the company's action; never write that the company reported or announced it.
+- "detail": one or two more sentences taken only from the result text above, giving the specifics a writer needs (amounts, figures, named people or companies, dates, a stated reason or quote, and the limits of a study or pilot: sample, scope, stage, region). An empty string if the result shows nothing beyond the fact.
+- "origin": who published the figure or made the move, as the result's own text names them (government body, regulator, association, institution or company). The publication's name only when the result names no one else.
+- "use_for": see below.
+No number may appear in "fact" or "detail" unless it appears in the result's own text. Never infer or round a figure.
+
+DATED AND UNDATED. Each result is tagged DATED (publish date, already checked recent) or UNDATED (no verifiable date, so not known to be current).
+- A "trends" fact claims what is CURRENTLY happening, so its source must be DATED. An UNDATED result never gets "trends", however relevant it reads.
+- A DATED result gets "trends" only when it shows a direction the market is moving in (a shift in technology, demand, adoption, investment or competition), never on its date alone. An isolated dated event that points to no direction is tagged "players" or "context".
+- An UNDATED result is selected only if it states a concrete, citable fact about THIS market that passes all four tests (never a definition or explanation), and then only with use_for ["context"], or ["us"] when the finding is specifically about the U.S. market. When in doubt, leave it out.
+- The U.S. paragraph is written from U.S. facts alone. When results marked "found by the U.S. search" state a real U.S. finding, select the best of them, up to three, with use_for ["us"].
+
+USE_FOR is a list of at most TWO sections the fact genuinely earns, most important first (the FIRST is the section the writer builds it into), and nothing it does not truly earn. Tags: "trends", "us", "players", "context".
+- "players": only a company changing or competing in the market through its own actions (a launch, partnership, acquisition, integration, expansion into the market). A recognition (award, ranking, honour) or a personnel change (appointment, departure, leadership reshuffle) never earns it, however concrete: tag such a fact with another section only, or not at all.
+- "us": only a fact specifically about the U.S. market. A fact about one U.S. state (Texas, California, New York, ...) is a U.S. fact too. Tag "us" only when the item happens in the United States (a U.S. site, U.S. buyers or patients, a U.S. government or regulatory body, a U.S. figure); a non-U.S. company's contract, plant, filing, earnings or deal is never "us" unless the item says it is in the United States; an unnamed or global client is not a U.S. link.
+- A named company's acquisition is a "players" fact, and also a "trends" fact if it illustrates a direction the market is moving in.
+The article needs three distinct market trends, each backed by two or three facts (prefer a named organisation, study, launch, policy or deal with its date and figure; the three differ, so where the results allow the trends facts span technology or product change, buyer demand and adoption, and investment or competitive moves), a U.S. paragraph and a key-players section. Where the results allow, give each of those a real supply of facts; do not tag every fact the same way just because it names a company.
 {section_rules}
-CLAIM BACKING (the second selection job, from the claim-results pool above). For each claim under CLAIMS FROM \
-THE ORIGINAL ARTICLE, judge the results tagged "(for: Cn)" and select at most TWO of them — exactly the results \
-that give the claim real, outside backing the article itself could never supply. Tag each selected result with \
-its stance toward the claim: "supports" (the source confirms the claim as stated), "qualifies" (the source \
-confirms part of it, or confirms it only under a condition the reader must know), or "contradicts" (the source \
-shows the claim is wrong or wrongly generalized). The selected source must say something beyond what the claim \
-already assumes — a definition of a term the claim uses, a rule behind it, a comparative judgement from a named \
-reviewer, an industry figure — not just repeat the claim in other words. Hold these to the same credibility test \
-as the market results (a named publication, regulator, company, educator, or reviewer; not anonymous \
-user-generated pages), and apply the figure rule to each fact too (no number that is not in the source's own \
-text). A claim with no result that genuinely earns one gets NO entry — never pad a claim's backing with weak \
-results, and never invent a source. It is normal for several claims to end up with none.
+JOB 2: CLAIM BACKING (from the claim results pool). For each claim, judge the results tagged "(for: Cn)" and select at most TWO that give real outside backing the article could not supply itself. Tag each with its stance: "supports" (confirms the claim as stated), "qualifies" (confirms part of it, or only under a condition the reader must know), "contradicts" (shows the claim is wrong or wrongly generalized). The source must say something beyond the claim: a definition of a term the claim uses, the rule behind it, a named reviewer's comparative judgement, an industry figure; never the claim reworded. Apply the credibility test above (a named publication, regulator, company, educator or reviewer; no anonymous user-generated pages) and the figure rule. A claim with no result that earns it gets NO entry: never pad, never invent a source. Several claims ending with none is normal.
 
-QUESTION BACKING (the third selection job, from the question-results pool above). For each question under \
-SUBHEADING QUESTIONS, judge the results tagged "(for: Qn)" and select at most TWO of them — exactly the results \
-that would let a writer answer that question directly and specifically, with a real fact, figure or named example \
-behind the answer, rather than a vague generality. Hold these to the same credibility and figure rules as the \
-market results above. A question with no result that genuinely earns one gets NO entry — the writer will still \
-answer the question using the CMI report and the article's own content, just without an extra outside fact.
+JOB 3: QUESTION BACKING (from the question results pool). For each subheading question, judge the results tagged "(for: Qn)" and select at most TWO that let a writer answer it directly with a real fact, figure or named example, not a generality. Apply the same credibility and figure rules. A question with no such result gets NO entry: the writer answers from the CMI report.
 
-REPORT CLAIM BACKING (the fourth selection job, from the report-claim-results pool above). For each claim under \
-REPORT CLAIMS, judge the results tagged "(for: RCn)" and select at most THREE of them — exactly the results that \
-independently corroborate that specific claim with a named source, a concrete example, or a comparable figure \
-(never a number that conflicts with the report's own). Hold these to the same credibility, concreteness and figure \
-rules as the market results above; reject anything that is really about market sizing/forecast instead of the \
-claim's own specific point. A report claim with no result that genuinely earns one gets NO entry — the writer \
-still has the report's own statement to work from, just without extra outside corroboration.
+JOB 4: REPORT CLAIM BACKING (from the report-claim results pool). For each report claim, judge the results tagged "(for: RCn)" and select at most THREE that independently corroborate that specific claim with a named source, a concrete example or a comparable figure (never a number that conflicts with the report's). Apply the same credibility, concreteness and figure rules. Reject anything that is really market sizing or forecast instead of the claim's own point. A report claim with no such result gets NO entry.
 
-Return JSON:
-{{"evidence": [{{"id": "<W-number>", "fact": "<one factual sentence>", "detail": "<one or two sentences of specifics from the result text, or an empty string>", "origin": "<who published the figure or made the move, as the result's own text names it: the government body, regulator, association, institution or company; the publication's name only when the result names no one else>", "use_for": ["<one or more of: trends, us, players, context>"]}}],
+OUTPUT: JSON
+{{"evidence": [{{"id": "<W-number>", "fact": "<one factual sentence>", "detail": "<one or two sentences of specifics from the result text, or an empty string>", "origin": "<who published the figure or made the move, as the result's own text names them: the government body, regulator, association, institution or company; the publication's name only when the result names no one else>", "use_for": ["<one or more of: trends, us, players, context>"]}}],
   "claim_backing": [{{"claim_id": "<C-number>", "id": "<P-number>", "stance": "<supports|qualifies|contradicts>", "fact": "<one factual sentence stating only what that source says>"}}],
   "question_backing": [{{"question_id": "<Q-number>", "id": "<PQ-number>", "fact": "<one factual sentence stating only what that source says>"}}],
   "report_claim_backing": [{{"claim_id": "<RC-number>", "id": "<PR-number>", "fact": "<one factual sentence stating only what that source says>"}}]}}"""
@@ -583,24 +412,13 @@ Return JSON:
 # The Evidence step's SELECT (pipeline.run_select with sections): injected into SELECT_USER in place of {section_rules}. It
 # says that each selected result goes to exactly one named section and replaces the free "use_for" tags above it.
 SELECT_SECTION_RULES = """
-SECTIONS (replaces everything said above about use_for with several entries and about "context": there is no "context"). The \
-results above are grouped by the section whose search found them ("also found for" names other sections whose queries found the \
-same page). Assign each selected result to EXACTLY ONE section: use_for is a list with ONE entry, one of:
+SECTIONS (these rules replace everything above about several use_for entries and about "context": there is no "context"). The results above are grouped by the section whose search found them ("also found for" names other sections that found the same page). Assign each selected result to EXACTLY ONE section: use_for is a list with ONE entry, one of:
 Every selected result is evidence, and only evidence: """ + EVIDENCE_DEFINITION + """
-- "trends": a DATED finding that backs a growth driver of THIS market with a measured figure or a real-world instance: a statistic \
-about the market's own product, service or technology (adoption, usage, volume, spending, production, installations) published \
-by a government body, regulator, industry association, research institution or official statistics, or reported by news; or a \
-concrete event in this market (a launch, contract, rollout, programme, regulation taking effect, investment). The finding is about \
-this market itself, not the broader industry it sits in or a neighbouring market: news that only shares a word or a buyer group \
-with the market is left out. The three trends differ, so the trends results span different drivers.
+- "trends": a DATED finding that backs a growth driver of THIS market with a measured figure or a real-world instance: a statistic about the market's own product, service or technology (adoption, usage, volume, spending, production, installations) published by a government body, regulator, industry association, research institution or official statistics, or reported by news; or a concrete event in this market (a launch, contract, rollout, programme, regulation taking effect, investment). It is about this market itself, not the wider industry or a neighbouring market: news that only shares a word or a buyer group with the market is left out. The three trends differ, so the trends results span different drivers.
 {sub_segment_lines}
-- "us": a finding specifically about the U.S. market.
-- "players": a company's own move in the market (a launch, a partnership, an acquisition, an integration, an expansion); never a \
-recognition or a personnel change.
-A result that fits two sections goes to the one it serves best; one that fits none is left out; an UNDATED result is never \
-assigned to "trends". A result about a sub-segment that is not one of the two named is left out, not filed under another \
-section. Where the results allow it, aim for at least {min_trends} results for "trends", {min_sub} for each sub-segment, {min_us} for \
-"us" and {min_players} for "players"; never pad a section with a weak result to reach a number.
+- "us": a finding specifically about the U.S. market. Tag "us" only when the item happens in the United States (a U.S. site, U.S. buyers or patients, a U.S. government or regulatory body, a U.S. figure); a non-U.S. company's contract, plant, filing, earnings or deal is never "us" unless the item says it is in the United States; an unnamed or global client is not a U.S. link.
+- "players": a company's own move in the market (a launch, partnership, acquisition, integration, expansion); never a recognition or a personnel change.
+A result that fits two sections goes to the one it serves best. One that fits none is left out. An UNDATED result is never assigned to "trends". A result about a sub-segment other than the two named is left out, never filed under another section. Where the results allow, aim for at least {min_trends} results for "trends", {min_sub} for each sub-segment, {min_us} for "us" and {min_players} for "players". Never pad a section with a weak result.
 """
 
 
@@ -610,11 +428,7 @@ section. Where the results allow it, aim for at least {min_trends} results for "
 # automation inside digital marketing software) as a merely "related" market, so this pass says
 # explicitly that such results count — while keeping every other test (credible, concrete,
 # positive-only, not sizing) in force.
-SELECT_SECOND_PASS = """SECOND PASS over the results above (only the ones the first pass did NOT keep are listed here). \
-The first pass kept only {first} results. Look again: keep each result that reports a concrete, dated development \
-about a product category, vendor or segment inside this market, even when it does not name the market itself; still \
-reject other markets, listicles, how-to pages and setbacks. Never keep directories, review or comparison listings, vendor \
-service or capability pages, guides, webinars, eBooks or advice; only dated developments."""
+SELECT_SECOND_PASS = """SECOND PASS over the results above (only those the first pass did NOT keep are listed). The first pass kept only {first} results. Look again: keep each result that reports a concrete, dated development about a product category, vendor or segment inside this market, even when it does not name the market itself. Still reject other markets, listicles, how-to pages and setbacks. Never keep directories, review or comparison listings, vendor service or capability pages, guides, webinars, eBooks or advice; only dated developments."""
 
 
 REPORT_CLAIMS_SYSTEM = """You are a research assistant at Coherent Market Insights (CMI). Given the CMI market report's own \
@@ -1347,9 +1161,12 @@ Return JSON: {{"faq": [{{"question": "<market question>", "answer": "<answer>"}}
 
 
 # ---------------------------------------------------------------- client paragraph: BRIEF and write rules
-CLIENT_BRIEF_SYSTEM = """You are a research analyst at Coherent Market Insights (CMI). You read the web pages a client's backlink points to and record, as structured data, what the client's business offers according to those pages. You never fill a gap from general knowledge or from what the client's paragraph claims about itself. Respond with JSON only."""
+CLIENT_BRIEF_SYSTEM = """You are a research analyst at Coherent Market Insights (CMI). You read the web pages a client's backlink points to and record what the client's business offers according to those pages. Respond with JSON only."""
 
-CLIENT_BRIEF_USER = """THE MARKET OF THE POST: {market_name}
+CLIENT_BRIEF_USER = """TASK: record, from the client's own pages, what the client offers, so the post's restated paragraph describes the offer accurately.
+
+INPUT:
+THE MARKET OF THE POST: {market_name}
 
 THE CLIENT'S PARAGRAPH (the linked words are marked <<id: words>>):
 {paragraph}
@@ -1361,21 +1178,21 @@ THE TEXT OF THE CLIENT'S OWN PAGES:
 {pages}
 
 PURPOSE
-The post restates this paragraph in its own words, keeps its meaning and keeps every link. The restatement must describe the client's offer accurately, because the linked words can be broader than, or different from, what the client sells. You record what the pages state, so the writer never leads a reader to expect something the client does not provide.
+The post restates this paragraph in its own words and keeps every link. The linked words can be broader than, or different from, what the client sells. Record what the pages state, so the writer never promises something the client does not provide.
 
-HOW TO WORK
-1. "name": the company name as the pages write it; null when they do not give one.
-2. "offer": one sentence stating what the client sells or does and for whom, in the pages' own terms; null when the pages do not state it.
-3. "category": the client's kind of business in two to five words, taken from the pages.
-4. "anchor_fit": set the linked words against the offer: "matches" when the linked words describe the offer, "broader" when they name a wider category than the offer, "different" when they name something other than the offer.
-5. "anchor_note": when "anchor_fit" is "broader" or "different", one sentence saying what the linked words suggest and what the client really offers; otherwise an empty string.
-6. "market_fit": how close the client's offer is to the post's market: "close" when the offer serves buyers or providers in that market, "adjacent" when it serves a related field or the same buyers, "distant" when no direct connection exists.
-7. "bridge": when "market_fit" is "adjacent" or "distant", one sentence naming a connection that is true for a reader of the post and that the pages support (a shared audience or a shared task); an empty string when none exists.
+RULES
+1. "name": the company name as the pages write it; null when they give none.
+2. "offer": one sentence on what the client sells or does and for whom, in the pages' own terms; null when the pages do not state it.
+3. "category": the client's kind of business, two to five words, taken from the pages.
+4. "anchor_fit": set the linked words against the offer. "matches": they describe the offer. "broader": they name a wider category than the offer. "different": they name something other than the offer.
+5. "anchor_note": when "anchor_fit" is "broader" or "different", one sentence on what the linked words suggest and what the client really offers; otherwise an empty string.
+6. "market_fit": "close" when the offer serves buyers or providers in the post's market; "adjacent" when it serves a related field or the same buyers; "distant" when no direct connection exists.
+7. "bridge": when "market_fit" is "adjacent" or "distant", one sentence naming a connection true for a reader of the post and supported by the pages (a shared audience or task); otherwise an empty string.
+8. Use only the page text above. Never fill a gap from general knowledge or from what the paragraph claims about itself. A field the pages do not support is null or an empty string.
 
 TESTS BEFORE ANSWERING
-- Every statement in "name" and "offer" appears in the page text above or follows from it directly.
-- Nothing came from general knowledge, or from a claim the paragraph makes about itself.
-- A field the pages do not support is null or an empty string.
+- Every statement in "name" and "offer" appears in the page text or follows from it directly.
+- No field came from general knowledge or from the paragraph's own claims.
 
 Return JSON in exactly this shape:
 {{"name": "<company name>" or null, "offer": "<one sentence>" or null, "category": "<kind of business>", "anchor_fit": "<matches|broader|different>", "anchor_note": "<one sentence or empty>", "market_fit": "<close|adjacent|distant>", "bridge": "<one sentence or empty>"}}"""
@@ -1400,20 +1217,23 @@ CLIENT_BRIEFS_USER = (
 )
 
 # The write prompt's rules for the restated client paragraph (clients.client_block fills the placeholders).
-CLIENT_BLOCK = """- THE CLIENT LINKS. The post carries the paid backlink(s) of {client_count} client(s). The client is never promoted: its name, its company, its products, its credentials, its figures and its claims about itself do not appear in the post. The only thing the client receives is the link, placed on the linked words listed below, inside sentences that belong to the opening's own explanation of the market. Its rules:
-  1. The link is the only mention: write each link as [[CLIENT_LINK:<link id>|<the linked words>]], with the linked words exactly as listed, never changed, split, reordered or repeated, and every link written exactly once, in the opening. Never write the client's name or domain, never call it a company, a firm, a provider or a service ("the firm", "its offer"), never describe, recommend, rank or compare it.
-  2. The sentence around a link is the post's own, about the subject the opening explains. It uses the linked words as ordinary words of that sentence and carries the idea the guest article's paragraph expresses (what that paragraph wants the reader to understand), stated in general terms and in the post's own third person, with no claim that belongs to the client.
-  3. Accuracy: the linked words can be broader than, or different from, what the page the link opens offers. The brief below says what that page really offers. The sentence uses the linked words only in a way the page supports, so a reader who follows the link finds what the sentence led them to expect. The brief is never quoted, or paraphrased as a description of the client.
-  4. Transition: the lead-in and the sentences that carry the links read as one explanation. Begin from the need or task the lead-in has just described and let the linked words arrive as part of it. When the page behind a link sits far from the post's subject, the sentence names the one connection the brief supports (the audience or task the two share) and claims nothing further.
+CLIENT_BLOCK = """- THE CLIENT LINKS. The post carries the paid backlink(s) of {client_count} client(s). Never promote the client: its name, company, products, credentials, figures and self-claims do not appear. It receives only the link, set on the linked words below, inside sentences that belong to the opening's own explanation of the market.
+  1. The link is the only mention. Write each link as [[CLIENT_LINK:<link id>|<the linked words>]], linked words exactly as listed (never changed, split, reordered or repeated), each link once, in the opening. Never write the client's name or domain, call it a company, firm, provider or service ("the firm", "its offer"), or describe, recommend, rank or compare it.
+  2. The sentence around a link is the post's own, in the third person, about the subject the opening explains. It uses the linked words as ordinary words and carries the idea of the guest article's paragraph (what it wants the reader to understand) in general terms, with no claim that belongs to the client.
+  3. Accuracy: the linked words may be broader than what the linked page offers. The brief below says what the page really offers. Use the linked words only in a way the page supports. Never quote the brief or paraphrase it as a description of the client.
+  4. Transition: the lead-in and the link sentences read as one explanation. Start from the need the lead-in described and let the linked words arrive as part of it. If the page sits far from the post's subject, name only the one connection the brief supports (the audience or task they share) and claim nothing more.
   5. {combined_rule}
-  6. The statements are the post's own: never refer to the guest article, "the source", "the author" or what an article "concludes", "argues" or "adds".
+  6. Never refer to the guest article, "the source", "the author" or what an article "concludes", "argues" or "adds".
   7. The paragraph that carries the links is about {client_words} words in all.
 {clients_text}"""
 
 # ---------------------------------------------------------------- market-first chain: FACT SHEET
-FACT_SHEET_SYSTEM = """You are a research analyst at Coherent Market Insights (CMI). You read one CMI market report page and record, as structured data, only what that page itself states about the market. You never fill a gap from general knowledge, from other markets or from other reports. Respond with JSON only."""
+FACT_SHEET_SYSTEM = """You are a research analyst at Coherent Market Insights (CMI). You read one CMI market report page and record, as structured data, only what that page itself states about the market. Respond with JSON only."""
 
-FACT_SHEET_USER = """CONFIRMED MARKET: {market_name}
+FACT_SHEET_USER = """TASK: record the facts one CMI report page states about the confirmed market, each with a word-for-word quote.
+
+INPUT:
+CONFIRMED MARKET: {market_name}
 
 CMI REPORT PAGE TEXT:
 ----- BEGIN CMI REPORT PAGE -----
@@ -1421,35 +1241,36 @@ CMI REPORT PAGE TEXT:
 ----- END CMI REPORT PAGE -----
 
 PURPOSE
-The facts you record are the only report facts a writer will be allowed to use, and an editor reads them to see exactly what the report does and does not state. A field left empty tells the editor something useful. A figure that was guessed, rounded, combined or borrowed from another scope is a defect, however plausible it looks.
+A writer may use only these facts, and an editor reads them to see what the report does and does not state. An empty field is useful. A guessed, rounded, combined or borrowed figure is a defect.
 
-HOW TO WORK
-1. Read the whole page. For each field below, look for a sentence that states it for THIS market as a whole.
-2. Record what that sentence says and copy the sentence word for word into "quote". The quote is how your answer gets checked, so it must be a continuous stretch of the page text and must itself name the market the figure belongs to. When the sentence only says "the market" or "it", start the quote with the sentence before it that names the market, so one continuous stretch carries both.
-3. If the page does not state a field for this market, return null (or an empty list). Do not infer it, calculate it, round it or combine two figures.
-4. A figure counts only when the page gives it as that field of the market itself. A figure about something else (a country's industry, a related sector, a survey about another subject, one company's revenue) is not the market's figure, even when it looks like the number you are hunting for.
+RULES
+1. Read the whole page. For each field, find a sentence that states it for THIS market as a whole.
+2. Copy that sentence word for word into "quote": one continuous stretch of the page text that names the market the figure belongs to. When the sentence only says "the market" or "it", start the quote with the preceding sentence that names the market.
+3. When the page does not state a field for this market, return null (or an empty list). Never infer, calculate, round or combine figures.
+4. A figure counts only as that field of the market itself. A figure about something else (a country's industry, a related sector, another survey, one company's revenue) does not count.
+5. Never use general knowledge, other markets or other reports.
+6. Record favourable facts only. Skip anything the page presents as a restraint, challenge, risk, decline or setback, and word every entry by what helps the market.
+7. For us, drivers, opportunities and segment_drivers, each entry has "text" (one declarative sentence in your own words, carrying only what the quote says, with the actor as subject and an active verb) and "quote".
 
 FIELDS
-- size: the market's value in a stated year ("value" as the page writes it, "year" the year the value is for).
+- size: the market's value in a stated year ("value" as the page writes it, "year" the year it is for).
 - forecast: the market's expected value in a later year (same shape).
-- cagr: the market's compound annual growth rate ("value" as written, "period" the years it covers).
-- segments: how the report splits the market. Each entry names the segment type as the page names it and lists its categories as the page lists them. Leave out a split the page only mentions in passing. Each category is an object with its "name" and, ONLY when the page states a market share or a value for that category, its "figure" as written (for example a percentage or an amount with its unit) and the "quote" that states it. A category with no stated figure has no "figure" and no "quote".
-- dominant: for each split, the category the page says leads it (dominates, holds the largest share, is the biggest or leading one). Give the split's "split" name as in segments, the category "name", and the "quote" that says it. Leave a split out when the page does not say which category leads; never choose one yourself, and never name the fastest-growing category here unless the page also says it is the largest.
-- regions: "leader" is the region the page says holds the largest share or dominates; "fastest" is the region the page says grows fastest. Each gives the region "name", the "basis" the page gives for it (a year, a share, a reason) and the "quote". Either is null when the page does not say.
-- segment_drivers: for a category of a split that the page says leads it, grows or is adopted most, the reason the page gives (the driver, the shift in demand or the adoption behind it), one entry per category. Give the split's "split" name as in segments and the category's "name". Leave a category out when the page gives no reason for it; never supply a reason yourself.
-- us: statements the page makes about the United States specifically (not about North America or the world).
+- cagr: the compound annual growth rate ("value" as written, "period" the years it covers).
+- segments: how the report splits the market. Each entry names the segment type as the page names it and lists its categories as the page lists them. Leave out a split the page only mentions in passing. Each category is an object with its "name" and, ONLY when the page states a market share or value for it, its "figure" as written (with unit) and the "quote" that states it. A category with no stated figure has no "figure" and no "quote".
+- dominant: for each split, the category the page says leads it (dominates, holds the largest share, is the biggest). Give the split's "split" name as in segments, the category "name" and the "quote". Leave the split out when the page does not say which category leads. Never choose one yourself. Never name the fastest-growing category unless the page also says it is the largest.
+- regions: "leader" is the region the page says holds the largest share or dominates; "fastest" is the region the page says grows fastest. Each gives the region "name", the "basis" the page gives (a year, a share, a reason) and the "quote". Either is null when the page does not say.
+- segment_drivers: for a category the page says leads its split, grows or is adopted most, the reason the page gives (the driver, shift in demand or adoption behind it), one entry per category. Give the split's "split" name as in segments and the category's "name". Leave a category out when the page gives no reason for it; never supply a reason yourself.
+- us: statements the page makes about the United States specifically (not North America or the world).
 - drivers: what the page says pushes the market's growth, one entry per distinct driver.
 - opportunities: what the page presents as openings for the market, one entry per distinct opportunity.
-Record only favourable facts. Skip anything the page presents as a restraint, challenge, risk, decline or setback, and word every entry by what helps the market.
-- players: the companies the page names as key or leading players in the market, each written as the page writes the name but without a legal suffix such as Inc., Ltd or LLC.
-For us, drivers, opportunities and segment_drivers each entry has "text" (one declarative sentence in your own words, carrying only what the quote says, with whoever acts as its subject and an active verb) and "quote".
+- players: the companies the page names as key or leading players, each written as the page writes the name without a legal suffix (Inc., Ltd, LLC).
 
 TESTS BEFORE ANSWERING
-- Every "quote" appears word for word in the page text above.
+- Every "quote" appears word for word in the page text.
 - Every figure in an entry appears inside that entry's quote.
 - The quote says the figure belongs to this market as a whole.
-- Nothing was filled from memory or from a different report.
-- An empty field is left empty. Fewer correct entries beat more doubtful ones.
+- Nothing came from memory or a different report.
+- Fewer correct entries beat more doubtful ones.
 
 Return JSON in exactly this shape:
 {{"size": {{"value": "<as written>", "year": "<year>", "quote": "<sentence from the page>"}} or null,
@@ -1466,52 +1287,54 @@ Return JSON in exactly this shape:
 
 
 # ---------------------------------------------------------------- market-first chain: FIGURE BACKING
-FIGURE_BACKING_SYSTEM = """You are a research analyst at Coherent Market Insights (CMI). The CMI report for a market does not state some of its headline figures, so you check whether one outside web page states them for exactly that market. You accept a page only when it clearly does, and you copy what it says word for word. Respond with JSON only."""
+FIGURE_BACKING_SYSTEM = """You are a research analyst at Coherent Market Insights (CMI). You check whether one outside web page states a market's missing headline figures for exactly that market, and you copy what it says word for word. Respond with JSON only."""
 
-FIGURE_BACKING_USER = """CONFIRMED MARKET: {market_name}
+FIGURE_BACKING_USER = """TASK: find at most one outside web page that states the missing figures for exactly the confirmed market, and quote it.
+
+INPUT:
+CONFIRMED MARKET: {market_name}
 FIGURES STILL MISSING: {missing}
 
 WEB PAGES (each shows its id, site, publish date if known, and the text we could read):
 {pages}
 
 PURPOSE
-These figures will be printed in an article under the name of the page they come from, so a wrong or loosely matched figure misleads readers and puts a false claim under someone else's name. Saying that no page qualifies is a normal, good answer.
+These figures are printed under the name of their page, so a wrong or loosely matched figure puts a false claim under someone else's name. "No page qualifies" is a normal, good answer.
 
-HOW TO WORK
-1. For each page, find a sentence that states one of the missing figures for the confirmed market itself.
-2. Decide whether the page is about the SAME market: the market's own name, or the same words in the same meaning. A page sizing a broader market, a narrower one or a neighbouring one is a different market, even when the words overlap heavily. Reject it; never adjust or relabel its figure.
-3. Choose at most ONE page. If more than one qualifies, take the one that states the most of the missing figures, then the most recent. Take every figure from that single page, never a mix of pages, so the figures agree with one another.
-4. For each missing figure the chosen page states, record "value" as the page writes it, the "year" (or "period" for a growth rate) it refers to, and the "quote": a continuous stretch of the page text that contains the figure and names the market. When the sentence with the figure only says "the market" or "it", start the quote with the sentence before it that names the market, so one continuous stretch carries both.
-5. Leave out a figure the page does not state. Do not calculate, round or fill one in.
+RULES
+1. For each page, find a sentence that states a missing figure for the confirmed market itself.
+2. The page must be about the SAME market: its own name, or the same words in the same meaning. A broader, narrower or neighbouring market is a different market even when the words overlap. Reject that page; never adjust or relabel its figure.
+3. Choose at most ONE page. If several qualify, take the one stating the most missing figures, then the most recent. Take every figure from that page only.
+4. For each missing figure the chosen page states, record "value" as the page writes it, the "year" (or "period" for a growth rate), and the "quote": a continuous stretch of the page text containing the figure and naming the market. When the sentence only says "the market" or "it", start the quote with the preceding sentence that names the market.
+5. Leave out a figure the page does not state. Never calculate, round or fill one in.
 
 TESTS BEFORE ANSWERING
-- The quote appears word for word in that page's text above.
+- The quote appears word for word in that page's text.
 - The quote names the confirmed market and gives the figure for it.
-- The figure is for a year that is not more than two years before {today}.
-- No figure came from a page other than the chosen one.
+- The figure's year is not more than two years before {today}.
+- No figure came from another page.
 
-Return JSON in exactly this shape (use null for "source" when no page qualifies):
+OUTPUT: use null for "source" when no page qualifies.
 {{"source": {{"id": "<page id>", "size": {{"value": "<as written>", "year": "<year>", "quote": "<text>"}} or null, "forecast": {{"value": "<as written>", "year": "<year>", "quote": "<text>"}} or null, "cagr": {{"value": "<as written>", "period": "<years>", "quote": "<text>"}} or null}} or null}}"""
 
 # ---------------------------------------------------------------- market-first chain: SEARCH DEMAND
-SEARCH_DEMAND_SYSTEM = """You are a search-intent researcher at Coherent Market Insights (CMI). You work out what people type into Google, or ask an AI assistant, when they want to learn about a market, so that CMI can publish pages that answer those searches directly. Respond with JSON only."""
+SEARCH_DEMAND_SYSTEM = """You are a search-intent researcher at Coherent Market Insights (CMI). You work out what people type into Google, or ask an AI assistant, when they research a market, so that CMI can publish pages that answer those searches directly. Respond with JSON only."""
 
-SEARCH_DEMAND_USER = """CONFIRMED MARKET: {market_name}
+SEARCH_DEMAND_USER = """TASK: write the questions people most often search about this market, its related search terms and 12 longer searches, so a CMI market page can be the answer a searcher or an AI assistant gives.
 
-REPORT FACTS (what CMI's report on this market actually covers; each has an id):
+INPUT
+CONFIRMED MARKET: {market_name}
+
+REPORT FACTS (what CMI's report on this market covers; each has an id):
 {facts}
 
-REAL SEARCHES (phrases people actually typed into Google and Bing for this market, most popular first; may be empty):
+REAL SEARCHES (phrases people typed into Google and Bing for this market, most popular first; may be empty):
 {real_queries}
 
-PURPOSE
-CMI wants its market page to be the answer a searcher or an AI assistant gives when someone asks about this market. So the questions you write must be ones many different people really do ask, in the wording searchers really use. A question that only an insider would think of, or that fits one article, is worth nothing here.
-
-WHO ASKS
-Students, job seekers, small-business owners, investors, journalists and analysts who are just starting to research the market. They know the market's name and the standard sector terms. They do not know the report's wording, the vendors' jargon or the facts listed above.
+WHO ASKS: students, job seekers, small-business owners, investors, journalists and analysts who are starting to research the market. They know its name and the standard sector terms, not the report's wording, vendor jargon or the facts above. Write only questions that many different people really ask, in searchers' own wording.
 
 PART 1: THE MOST SEARCHED QUESTIONS
-Each kind of question below is one need that people have about a market. Go through them one at a time:
+One question for each kind of need below, each about THIS market as a whole:
 - size: how large the market is today
 - growth: how fast the market is growing and how large it is expected to become
 - trends: what is changing in the market right now
@@ -1524,60 +1347,62 @@ Each kind of question below is one need that people have about a market. Go thro
 - outlook: where the market is heading over the next several years
 - opportunities: where there is room to grow or invest in the market
 
-How to write each question:
-1. Imagine one of the people above with that need. Write the shortest way they would put it as a search about THIS market as a whole.
-2. Include the market's own name, or its everyday short form, so the question can only mean this market.
-3. Skip a kind only if it makes no sense for this market. Never stretch one to fill a slot.
-
-Tests before keeping a question:
-- Typed into a search box with no other context, it still makes sense.
-- Its answer is a fact about the market, not a definition, a how-to, a buying choice or a question about one product.
-- It is not about one company, one product feature or one article.
-- It asks something different from every other question in the list, not the same need reworded.
-- Search wording: the market's own name and the sector terms searchers really use, never a word that only one vendor or one report uses.
-- It asks about the market's upside (growth, demand, opportunity, leaders, size), never about its challenges, restraints, risks, drawbacks or setbacks.
+RULES for Part 1
+1. Write the shortest way a searcher with that need would put it, including the market's own name or everyday short form so it can only mean this market.
+2. Skip a kind only if it makes no sense for this market. Never stretch one to fill a slot.
+3. Each question makes sense typed alone into a search box.
+4. Its answer is a fact about the market, not a definition, how-to, buying choice or question about one product, company, feature or article.
+5. It asks something different from every other question.
+6. Use the market's own name and the sector terms searchers really use, never one vendor's or one report's wording.
+7. Ask about the upside only (growth, demand, opportunity, leaders, size), never about challenges, restraints, risks, drawbacks or setbacks.
 
 PART 2: RELATED TERMS
-Write 6 to 10 short terms (1 to 4 words, lowercase) that people searching this market also use: the names of its segments and categories (the facts above name some), the kinds of products, technologies or buyers in it, and the close category names it belongs to. A term must not merely repeat the market's name.
+Write 6 to 10 terms (1 to 4 words, lowercase) that people searching this market also use: names of its segments and categories (the facts name some), kinds of products, technologies or buyers in it, and the close category names it belongs to. A term never merely repeats the market's name.
 
 PART 3: LONGER SEARCHES
-Write 12 longer searches (3 to 8 words, in the order a person types them) from people who already know the market and want one specific piece of it. Prefer the REAL SEARCHES above: take a real phrase, remove any year, number or extra word that breaks the rules below, keep its own words, and give it the fact it fits; write a phrase of your own only for a fact the real searches do not touch: one segment, one region, one kind of buyer or one kind of change. Spread the 12 candidates across at least six different fact ids, so every section the plan can use holds at least one candidate resting on one of its facts. Each candidate rests on one fact from the list above (give its id), so a section built from that fact could answer it. They are searches for information (what is happening, how big, how fast, who), never for prices, buying advice or a vendor comparison. Each candidate is a noun-phrase search that fits inside a statement, with ordinary words (of, in, for, by, to) joining its nouns, never a stack of keywords. A search must not be the market's name with one word added, and must hold no placeholder or bracket. No phrase holds a year or a number. No phrase opens with a question word (what, why, how, who, where, when, which). No phrase stacks more than four nouns in a row.
+Write 12 searches (3 to 8 words, in the order a person types them) from people who already know the market and want one specific piece of it.
+RULES for Part 3
+1. Prefer the REAL SEARCHES: take a real phrase, remove any year, number or extra word that breaks these rules, keep its own words and give it the fact it fits. Write your own phrase only for a fact the real searches do not touch (one segment, region, kind of buyer or kind of change).
+2. Each rests on one fact from the list above (give its id), so a section built from that fact could answer it. Spread the 12 across at least six different fact ids.
+3. They are searches for information (what is happening, how big, how fast, who), never for prices, buying advice or vendor comparison.
+4. Each is a noun phrase that fits inside a statement, with ordinary words (of, in, for, by, to) joining its nouns. Never a stack of keywords: no more than four nouns in a row.
+5. Never the market's name with one word added. No placeholder or bracket. No year or number.
+6. Never open with a question word (what, why, how, who, where, when, which).
 
-Return JSON in exactly this shape:
+OUTPUT: JSON in exactly this shape
 {{"questions": [{{"intent": "<one of the kinds above>", "question": "<the question>"}}],
  "terms": ["<term>", "..."],
  "long_tail": [{{"keyword": "<the search>", "fact": "<fact id>", "why": "<one short clause: who searches this and why>"}}]}}"""
 
 # ---------------------------------------------------------------- market-first chain: PUBLISHER POINTS
-PUBLISHER_POINTS_SYSTEM = """You are an editor at Coherent Market Insights (CMI). You read a guest article and boil it down to a few statements of what it shows or explains, so a CMI writer can open a market article with that subject as an example. You never carry over the article's statements about the size, growth or structure of the market. Respond with JSON only."""
+PUBLISHER_POINTS_SYSTEM = """You are an editor at Coherent Market Insights (CMI). You boil a guest article down to a few statements of what it shows or explains, so a CMI writer can open a market article with that subject as an example. You never carry over the guest article's statements about the size, growth or structure of a market. Respond with JSON only."""
 
-PUBLISHER_POINTS_USER = """CONFIRMED MARKET: {market_name}
+PUBLISHER_POINTS_USER = """TASK: boil the guest article down to 4 to 6 background statements and one bridge sentence, for the opening of a CMI article on the market below.
+
+INPUT
+CONFIRMED MARKET: {market_name}
 
 GUEST ARTICLE (title: {title}):
 ----- BEGIN GUEST ARTICLE -----
 {body}
 ----- END GUEST ARTICLE -----
 
-THE CLIENT'S PARAGRAPH (the post carries only its link, in the opening's own sentences, so do not restate it here):
+THE CLIENT'S PARAGRAPH (the post carries only its link, in the opening's own sentences; do not restate it):
 {sponsor}
 
-PURPOSE
-CMI's article is about the market above. The guest article's subject only sets the scene: the opening of the post uses it to give a professional reader new to the subject the background needed before the market is discussed, and a later section may borrow one short point where that makes a market point easier to follow. Readers are business professionals who have not read the guest article and need none of its specifics, so every statement must be understood without knowledge of the guest article's own field.
+PURPOSE: the guest article's subject only sets the scene. The opening gives a professional reader new to the subject the background needed before the market is discussed, and a later section may borrow one short point. Readers have not read the guest article and need none of its specifics, so every statement must be understood without knowledge of its field.
 
-HOW TO WORK
-1. Read the guest article for the background it gives about its subject: what the activity is, who does it and why, why it matters to organisations, and what has changed recently. Ignore what it says about the market itself, and ignore its technical detail (measurements, tool names, how-to steps, comparisons between tools).
-2. Choose the 4 to 6 statements that best prepare such a reader for a discussion of the market above, in the order that builds understanding: what it is, who does it and why, why it matters, what is changing. Choose by how well a statement sets that context, never by how interesting or surprising it is.
-3. Write each as one complete sentence of at most 30 words, in the third person (never "you") and in formal, precise wording, that can be understood alone and carries every piece of background such a reader needs. Use the sector's standard term for an idea and, where a professional outside the field would not know that term, state what it means in the same sentence; leave out terms that only a specialist in the guest article's own field would use.
-4. Write "intro_angle": one sentence saying what the guest article's subject is and why someone interested in it would want to know about the market above. It is the bridge a writer uses to move from the example into the market.
+RULES
+1. Take from the article the background on its subject: what the activity is, who does it and why, why it matters to organisations, what has changed recently. Ignore what it says about the market itself and its technical detail (measurements, tool names, how-to steps, comparisons between tools).
+2. Choose the 4 to 6 statements that best prepare such a reader for a discussion of the market, in the order that builds understanding: what it is, who does it and why, why it matters, what is changing. Choose by how well a statement sets context, never by how interesting or surprising it is.
+3. Write each as one complete sentence of at most 30 words, third person (never "you"), formal and precise, understood alone and carrying all the background such a reader needs. Use the sector's standard term; where a professional outside the field would not know it, state what it means in the same sentence; leave out terms only a specialist in the guest article's field would use.
+4. No point states the size, growth rate, share, segments, regions or vendors of any market or industry, and none is attributed to CMI or any other research firm.
+5. Every number in a point is a number the guest article gives, used for what the article uses it for.
+6. No point repeats the client's paragraph, names the client's company or website, or copies a sentence of the article.
+7. No point holds a measurement, a tool name or a technical step.
+8. "intro_angle" is one sentence saying what the guest article's subject is and why someone interested in it would want to know about the market. It is the bridge from the example into the market.
 
-TESTS BEFORE ANSWERING
-- No point states the size, growth rate, share, segments, regions or vendors of any market or industry, and none is attributed to CMI or any other research firm. Leave those out entirely.
-- Every number in a point is a number the guest article itself gives, used for what the article uses it for.
-- No point repeats the client's paragraph, names the client's company or website, or copies a sentence of the article.
-- No point holds a measurement, a tool name or a technical step.
-- Each point could stand alone in a sentence of a different article and still be understood.
-
-Return JSON in exactly this shape:
+OUTPUT: JSON in exactly this shape
 {{"intro_angle": "<one sentence>", "points": ["<point>", "..."]}}"""
 
 # ---------------------------------------------------------------- market-first chain: the one EVIDENCE PREP call
@@ -1587,8 +1412,8 @@ Return JSON in exactly this shape:
 # publisher.prompt_fields, demand.prompt_fields and pipeline.search_query_fields plus section_targets.
 EVIDENCE_PREP_SYSTEM = (
     "You are an analyst at Coherent Market Insights (CMI) and you do three separate jobs for one confirmed market in one "
-    "answer. Each job below has its own role, its own inputs, its own rules and its own answer shape. Do each job only from "
-    "its own inputs and rules, exactly as if the other two did not exist, and put its answer under its own key. Respond with JSON only.\n\n"
+    "answer. Each job below has its own role, inputs, rules and answer shape. Do each only from its own inputs and rules, as if "
+    "the other two did not exist, and put its answer under its own key. Respond with JSON only.\n\n"
     "JOB 1 ROLE: " + PUBLISHER_POINTS_SYSTEM + "\n\n"
     "JOB 2 ROLE: " + SEARCH_DEMAND_SYSTEM + "\n\n"
     "JOB 3 ROLE: " + SEARCH_QUERIES_SYSTEM
@@ -1596,7 +1421,7 @@ EVIDENCE_PREP_SYSTEM = (
 
 def _evidence_prep_user(queries_prompt: str) -> str:
     return (
-        "Three jobs follow. Each one is a complete prompt of its own, ending with the JSON shape of its own answer.\n\n"
+        "Three jobs follow. Each is a complete prompt of its own, ending with the JSON shape of its own answer.\n\n"
         "======== JOB 1 of 3: PUBLISHER POINTS (its answer goes under the key \"publisher\") ========\n\n"
         + PUBLISHER_POINTS_USER
         + "\n\n======== JOB 2 of 3: SEARCH DEMAND (its answer goes under the key \"demand\") ========\n\n"
@@ -1604,8 +1429,7 @@ def _evidence_prep_user(queries_prompt: str) -> str:
         + "\n\n======== JOB 3 of 3: MARKET SEARCH QUERIES (its answer goes under the key \"queries\") ========\n\n"
         + queries_prompt
         + "\n\n======== YOUR ANSWER ========\n\n"
-        "Return ONE JSON object with exactly these three keys. Each key holds the object that its own job describes in its own "
-        "\"Return JSON\" line above, with exactly that job's keys and shapes: "
+        "Return ONE JSON object with exactly these three keys, each holding the object its own job describes in its own JSON shape: "
         "{{\"publisher\": <job 1's object>, \"demand\": <job 2's object>, \"queries\": <job 3's object: its \"queries\", "
         "\"source_groups\" and \"topic_terms\">}}"
     )
@@ -1620,134 +1444,123 @@ def evidence_prep_user() -> str:
     return EVIDENCE_PREP_USER_TERSE if config.QUERY_STYLE == "terse" else EVIDENCE_PREP_USER_NATURAL
 
 # ---------------------------------------------------------------- market-first chain: PLAN
-PLAN_SYSTEM = """You are the planning editor at Coherent Market Insights (CMI). You plan a market article before anyone writes it: which questions its headings answer, what each section tells the reader, which facts go where and which keywords sit where. A writer will turn your plan into prose and may use only what your plan assigns. Respond with JSON only."""
+PLAN_SYSTEM = """You are the planning editor at Coherent Market Insights (CMI). You plan a market article before it is written; a writer will use only what your plan assigns. Respond with JSON only."""
 
-PLAN_USER = """CONFIRMED MARKET (also the primary keyword): {market_name}
+PLAN_USER = """TASK: Plan the article below: pick its headings, give each section one point, assign each fact to one section, and place the keywords. Do not write the article.
 
-THE GUEST ARTICLE'S SUBJECT (context only; it opens the post as an example):
+INPUT
+CONFIRMED MARKET (also the primary keyword): {market_name}
+
+GUEST ARTICLE SUBJECT (context only; it opens the post as an example):
 {intro_angle}
 GUEST ARTICLE POINTS (each may help open the post, or appear once later as a short example):
 {points}
 
-MOST SEARCHED QUESTIONS (real searches about this market; "can head" names the one section whose job answers it):
+MOST SEARCHED QUESTIONS (real searches; "can head" names the one section whose job answers the question):
 {questions}
 
-REPORT FACTS (from CMI's report on this market; each has an id):
+REPORT FACTS (CMI's report on this market; each has an id and the sections it suits):
 {report_facts}
 
-NEWS EVIDENCE (recent, vetted; each has an id and the kinds of section it suits):
+NEWS EVIDENCE (recent, vetted; each has an id and the sections it suits):
 {evidence}
 
 THE TWO SUB-SEGMENTS:
 {subsegments}
 
 KEYWORDS
-Secondary keyword pool (key: the section it usually fits; listed most searched first, from real search data, so prefer the earlier ones when they fit):
+Secondary pool (key: the section it usually fits; most searched first, so prefer the earlier ones when they fit):
 {secondary_pool}
 Related terms: {terms}
 Long-tail searches (each rests on one fact):
 {longtails}
 
-PURPOSE
-You are planning, not writing. A reader should finish the article knowing the market better and trusting it, because each section has one clear job, a few strong facts and an order that reads as one explanation. Planning also decides where the article can win searches: some headings are real questions people ask, and keywords sit where a fact makes them fit.
-
-THE ARTICLE'S SHAPE (fixed, you do not change it)
-An opening from the guest article's subject, a short transition into the market, then seven market sections in this order, then an FAQ that code builds from the questions you do not use as headings:
+ARTICLE SHAPE (fixed): an opening from the guest article's subject, a short transition into the market, then these seven sections in this order, then an FAQ that code builds from the questions you do not use as headings.
 1. report_context: the market's size and where it is heading.
-2. trends: three distinct trends, each one growth driver of the market (a different driver each, no shared underlying factor), backed by a statistic or a real-world instance specific to this market, and what it changes in demand, adoption, production or consumption.
-3. segmentation: how the market divides: the segment types and the sub-segment names under each, and nothing else (no leader, share or reason; those are the sub-segment analysis's).
-4. subsegment: the top two sub-segments of one segment split, each looked at in detail (a second split only when the report states no second category for the first).
-5. country_us: the United States and only the United States. Another region or country never appears in it; the leading region belongs to report_context. A fact about one U.S. state belongs here: the section names the state and presents it as part of the U.S. market, never as the whole country.
+2. trends: three trends, each a different growth driver of this market, backed by a statistic or a real-world instance about this market, and what it changes in demand, adoption, production or consumption.
+3. segmentation: how the market divides: the segment types and the sub-segment names under each, and nothing else.
+4. subsegment: the top two sub-segments of one segment split, each in detail.
+5. country_us: the United States only. Another country or region never appears in it. A fact about one U.S. state belongs here, presented as part of the U.S. market.
 6. key_players: who leads the market.
-7. conclusion: what it all means and where the market is heading. It adds nothing new: it pulls together points already made, so it gets no facts of its own (an opportunity fact from the report is the only exception).
+7. conclusion: what it all means. It gets no facts of its own, except an opportunity fact from the report.
 
-HOW TO PLAN
-1. Storyline. Give every section a "point": one line stating what a reader learns there. A point states only what that section's assigned facts support; it never adds a claim, a company type or a detail of its own. Read the seven in order. Each must follow from the one before, so the article reads as one explanation with no jump. If a point does not follow, change the point.
-2. Question headings. Pick exactly 2 or 3 questions to be section headings. Choose the ones whose answers your facts make strongest and most specific, each for a different section (the one its entry says it can head). A question heading is answered directly in the first sentences of its section. When a question about the market's size or growth is among them and your facts answer it, that question is the first heading chosen: it heads the section that opens the article with the market's figures.
-3. Other headings. A section that is not headed by a question gets a short topic phrase (about three to eight words) naming what the section covers, phrased for this market: how big the market is and how fast it is growing (the first section); what trend is changing it (the second); how the market divides into segments (the third); one sub-segment within a split, looked at closely (the fourth); the leading region, or the United States (the fifth); the companies that lead the market (the sixth); and what it all means and the outlook (the last). The heading names the market in its full form or its short form as well. It names the topic, never the findings: it is not a sentence, not a question, not a label naming the stage of the report it sits in, and it holds no figure, no claim (such as a share or a ranking) and no pile of keywords.
-4. Facts. Four parts: what to assign, what never repeats, what is required, and what is specific to a section.
-   4a. Assigning. Give each section its strongest facts, about three to five, using only the ids listed above. A trends section carries up to nine: name three distinct trends and give each its own entry in "trend_groups", two or three facts each: the report driver or opportunity the trend opens with, plus the dated news evidence that backs it with a statistic or a real-world instance about this market where the evidence list has one. A trend is built around its driver, so a news item goes to the one trend whose driver it backs, and the three trends rest on different drivers. A news item about the wider industry rather than this market backs no trend. Choose the facts that make the section's point. Use the strongest news evidence you have: an article that uses only a few of many strong facts looks thin, so leave out only what fits no section, and never pile weak facts into a section. A section with no good fact gets none and stays short: do not stretch a fact to fill it. Report facts are CMI's; news evidence is stated as the development it reports, with its acting company named and no outlet named. A fact marked as historical is presented with its year, never as current.
-   4b. No repeats. A fact appears in one section only, so a figure is stated once. This is about each piece of evidence, not about each source: one source article or one report can supply several separate facts, and each of those facts is assigned to exactly one section; the same fact is never assigned to two sections, and two facts that make the same point count as one (assign only the stronger).
-   4c. Required. The report's main figures are not optional: the market size, forecast and growth rate and the leading and fastest-growing regions go to report_context, every segment split's list of categories goes to segmentation (names only), and the leading category, its stated share and the report's reasons for the two sub-segments go to subsegment. Code adds any of these you leave out, so plan each section's point around them.
-   Where facts may sit (part of 4c). {eligibility}
-   4d. Per section.
-   - key_players: the number of companies listed says nothing about market concentration, so never plan a point about concentration, fragmentation or a shortlist, nor one describing the list itself; name the companies together; give a company a detail only where a fact in the list supplies one, and each detail shows how that company moves the market (launches, partnerships, acquisitions, integrations, expansion), never a recognition given to it or a change in its people.
-   - country_us: give the section every U.S. fact it keeps (see where facts may sit). With fewer than two, code builds the section from the report's own facts, so you plan it from the U.S. facts alone.
-   - segmentation: the segment lists only; its point says which segment types the report uses, never a leader, a share or a reason.
-   - subsegment: name the two sub-segments in "sub_segments" ("split" is the segment type, "name" the category). When THE TWO SUB-SEGMENTS above are given, they were fixed before the news was searched and you do not choose them: copy exactly those two. Only when none are given, choose the top two categories of one split from the report facts (another split's leader only when that split states no second category), by what the facts say matters most. Give this section only facts that are about those sub-segments or the split they belong to; a fact about something else stays out, and the section stays short. The leading category, its share and the report's reasons for it live here, not in segmentation.
-5. Keywords.
-   - Secondary: choose 4 to 6 keys from the pool, at most one per section, each in the section where one of its facts makes the keyword fit a sentence the writer would write anyway.
-   - Long-tail: choose 2 or 3, each in a different section whose facts include the fact the search rests on.
-   - Related terms: up to three per section where they fit; leave the field empty when none does.
-6. Guest article points. For the opening choose the 2 or 3 points that best set the context for the market the post goes on to cover: the ones that tell a reader new to the subject what the activity is, who does it, why it matters and what is changing. Choose by how well a point prepares the reader for the market, never because it is interesting or surprising, and never a point that only a specialist in the guest article's field could follow. Later, a point may appear as one short example inside a market section, but only if, once the facts are placed, that example makes the section's point clearer to the reader. Most articles need none or one. Never add one to reach a number.
-7. Transition. Write one line of at most 30 words on why the guest article's subject belongs to this wider market and what the reader will learn about the market next. The opening and the transition never state market facts.
-8. Title. Find the one development, force or direction that the facts behind your sections show most convincingly about this market, and state it to yourself in one sentence: what is changing and why, or where the market is heading and why. Match it to the kind of search that point answers. Write a title of about 50 to 65 characters (never more than 70) that puts the market's full name, exactly as given at the top (including the word Market), first or near the start and keeps only the words that carry that point. The title holds no figure or year: it states the point in words, and the figures live in the sections with their source. List the fact ids it rests on in "title_basis".
+RULES
+1. Points. Give every section a "point": one line saying what the reader learns there. A point states only what that section's own facts support. Each point follows from the one before. Write the point as a short note (a phrase, not a finished sentence); the writer never copies it.
+2. Question headings. Choose exactly 2 or 3 questions as headings, each for a different section its entry says it can head, preferring those your facts answer most specifically. If a size or growth question is answerable, it heads report_context. Use the question text exactly as given.
+3. Other headings. Every other heading is a topic phrase of about three to eight words that names the section's topic and the market (full or short form): size and growth; the trend changing the market; how the market divides; one sub-segment; the U.S.; the leading companies; the outlook. It holds no figure, claim, ranking, keyword pile or report-stage label, and it is not a sentence or a question.
+4. Assign each fact to one section only, from the ids listed. Counting is about each piece of evidence, not about each source: one source can supply several facts, and each fact is assigned to exactly one section. Two facts that make the same point count as one: assign the stronger.
+5. Fill each section with its strongest facts, about three to five; trends takes up to nine. Use the strongest news evidence; leave out only what fits no section. A section with no good fact gets none and stays short.
+6. {eligibility}
+7. Required: size, forecast, growth rate and the leading and fastest-growing regions go to report_context; every split's category list goes to segmentation, names only, no figure, leader, share or reason; the leading category, its share and the report's reasons go to subsegment. Code adds any you leave out.
+8. trends: name three trends, each its own entry in "trend_groups" with two or three facts: the report driver or opportunity it opens with, plus the dated news item that backs it. A news item goes to the one trend whose driver it backs. News about the wider industry backs no trend. The report's drivers are listed most important first: fs.drivers.0 and fs.drivers.1 each open their own trend (unless already used in another section). A trend's news item must be about that trend's driver; when no news item fits, give the trend none.
+9. subsegment: name the two sub-segments in "sub_segments" ("split" is the segment type, "name" the category). When THE TWO SUB-SEGMENTS are given, copy exactly those two. Otherwise choose the top two categories of one split. Give this section only facts about those sub-segments or their split.
+10. key_players: the point is about how the listed companies move the market, never about concentration, fragmentation or the list itself. The section names every company in its facts. A company's detail is a development a fact supplies (launch, partnership, acquisition, expansion), never an award or a change in its people.
+11. country_us: give it every U.S. fact it may keep. With fewer than two, code builds it from the report's own facts.
+12. Keywords. Secondary: 4 to 6 keys from the pool, at most one per section, each where one of that section's facts makes it fit. Long-tail: 2 or 3, each in a different section whose facts include the fact it rests on. Related terms: up to three per section where they fit, else empty.
+13. Guest points. For the opening choose the 2 or 3 points that best tell a newcomer what the activity is, who does it, why it matters and what is changing; skip any only a specialist could follow. A point may also appear once as a short example in a market section, only if it makes that section's point clearer. Most articles need none or one.
+14. Transition. A short note (at most 20 words, a phrase, not a finished sentence) naming why the guest subject belongs to this wider market. The writer never copies it. The opening and transition state no market fact.
+15. Title. State to yourself the one change, force or direction the facts show most convincingly, and why. Write a title of about 50 to 65 characters (never over 70) that starts with or near the full market name as given (with "Market") and keeps only words that carry that point. No figure or year. List the fact ids it rests on in "title_basis".
+16. Only report facts marked CMI are CMI's; present news as the development it reports, with its acting company named and no outlet named. A historical fact keeps its year.
+17. Before answering, check: every id exists; no fact sits in two sections or two trend groups; no secondary key is used twice; exactly 2 or 3 headings are questions; every point is backed by its section's facts; every long-tail sits with its fact; every word of the title can be traced to "title_basis".
 
-TESTS BEFORE ANSWERING
-- Read the seven points in order: does each follow from the one before?
-- Exactly 2 or 3 headings are questions, each the exact question text of one entry above, and none is in a section the entry cannot head. Every other heading is a short topic phrase that names its SOP topic and the market.
-- Every id you used exists above; no fact is in two sections; no secondary keyword key is used twice. The trends section has exactly three trend_groups, each with its own facts, no fact in two groups, and every dated news item in the one trend it illustrates.
-- Every point says nothing that its section's own facts do not say.
-- Each long-tail search sits in a section whose facts include the fact it rests on.
-- Title: covering the market's name, it still states a change, a cause or a direction (otherwise it is only a label). Everything in it can be pointed to in "title_basis". Every word describes the market. A person typing the matching question would see it as an answer.
-
-Return JSON in exactly this shape (all seven sections, in the order above):
+OUTPUT: JSON in exactly this shape (all seven sections, in the order above):
 {{"title": "<title>", "title_basis": ["<fact id>"],
  "intro": {{"points": ["<guest point id>"]}},
- "transition": {{"point": "<one line>"}},
+ "transition": {{"point": "<short note>"}},
  "sections": [
-  {{"sop": "report_context", "heading": "<heading>", "msq": "<question id or null>", "point": "<one line>", "facts": ["<id>"], "secondary": "<pool key or null>", "longtail": "<long-tail id or null>", "terms": ["<term>"], "snippet": "<guest point id or null>"}},
-  {{"sop": "trends", "heading": "<heading>", "msq": "<question id or null>", "point": "<one line>", "facts": ["<id>"], "trend_groups": [{{"trend": "<the trend, in a phrase>", "facts": ["<id>"]}}, {{"trend": "<a second trend>", "facts": ["<id>"]}}, {{"trend": "<a third trend>", "facts": ["<id>"]}}], "secondary": "<pool key or null>", "longtail": "<long-tail id or null>", "terms": ["<term>"], "snippet": "<guest point id or null>"}},
-  {{"sop": "segmentation", "heading": "<heading>", "msq": "<question id or null>", "point": "<one line>", "facts": ["<id>"], "secondary": "<pool key or null>", "longtail": "<long-tail id or null>", "terms": ["<term>"], "snippet": "<guest point id or null>"}},
-  {{"sop": "subsegment", "heading": "<heading>", "msq": "<question id or null>", "point": "<one line>", "facts": ["<id>"], "sub_segments": [{{"split": "<segment type>", "name": "<category>"}}, {{"split": "<segment type>", "name": "<category>"}}], "secondary": "<pool key or null>", "longtail": "<long-tail id or null>", "terms": ["<term>"], "snippet": "<guest point id or null>"}},
-  {{"sop": "country_us", "heading": "<heading>", "msq": "<question id or null>", "point": "<one line>", "facts": ["<id>"], "secondary": "<pool key or null>", "longtail": "<long-tail id or null>", "terms": ["<term>"], "snippet": "<guest point id or null>"}},
-  {{"sop": "key_players", "heading": "<heading>", "msq": "<question id or null>", "point": "<one line>", "facts": ["<id>"], "secondary": "<pool key or null>", "longtail": "<long-tail id or null>", "terms": ["<term>"], "snippet": "<guest point id or null>"}},
-  {{"sop": "conclusion", "heading": "<heading>", "msq": "<question id or null>", "point": "<one line>", "facts": ["<id>"], "secondary": "<pool key or null>", "longtail": "<long-tail id or null>", "terms": ["<term>"], "snippet": null}}
+  {{"sop": "report_context", "heading": "<heading>", "msq": "<question id or null>", "point": "<short note>", "facts": ["<id>"], "secondary": "<pool key or null>", "longtail": "<long-tail id or null>", "terms": ["<term>"], "snippet": "<guest point id or null>"}},
+  {{"sop": "trends", "heading": "<heading>", "msq": "<question id or null>", "point": "<short note>", "facts": ["<id>"], "trend_groups": [{{"trend": "<the trend, in a phrase>", "facts": ["<id>"]}}, {{"trend": "<a second trend>", "facts": ["<id>"]}}, {{"trend": "<a third trend>", "facts": ["<id>"]}}], "secondary": "<pool key or null>", "longtail": "<long-tail id or null>", "terms": ["<term>"], "snippet": "<guest point id or null>"}},
+  {{"sop": "segmentation", "heading": "<heading>", "msq": "<question id or null>", "point": "<short note>", "facts": ["<id>"], "secondary": "<pool key or null>", "longtail": "<long-tail id or null>", "terms": ["<term>"], "snippet": "<guest point id or null>"}},
+  {{"sop": "subsegment", "heading": "<heading>", "msq": "<question id or null>", "point": "<short note>", "facts": ["<id>"], "sub_segments": [{{"split": "<segment type>", "name": "<category>"}}, {{"split": "<segment type>", "name": "<category>"}}], "secondary": "<pool key or null>", "longtail": "<long-tail id or null>", "terms": ["<term>"], "snippet": "<guest point id or null>"}},
+  {{"sop": "country_us", "heading": "<heading>", "msq": "<question id or null>", "point": "<short note>", "facts": ["<id>"], "secondary": "<pool key or null>", "longtail": "<long-tail id or null>", "terms": ["<term>"], "snippet": "<guest point id or null>"}},
+  {{"sop": "key_players", "heading": "<heading>", "msq": "<question id or null>", "point": "<short note>", "facts": ["<id>"], "secondary": "<pool key or null>", "longtail": "<long-tail id or null>", "terms": ["<term>"], "snippet": "<guest point id or null>"}},
+  {{"sop": "conclusion", "heading": "<heading>", "msq": "<question id or null>", "point": "<short note>", "facts": ["<id>"], "secondary": "<pool key or null>", "longtail": "<long-tail id or null>", "terms": ["<term>"], "snippet": null}}
  ]}}"""
 
 # ---------------------------------------------------------------- market-first chain: WRITE
-WRITE_SYSTEM = """You are a senior market-research analyst at Coherent Market Insights (CMI), writing a market analysis article about one market for CMI's own publication. You write in the formal register of a consulting or market-research report: precise, analytical and evidence-led, in the third person, with every claim anchored in a fact, a date or a named actor. The readers are professionals (strategy, investment, procurement and product teams) researching this market; they expect sector terminology used correctly and analysis that goes beyond restating facts. You use only the facts the plan hands you, and you never invent a figure, a company detail or a source. Respond with JSON only."""
+WRITE_SYSTEM = """You are a senior market-research analyst at Coherent Market Insights (CMI), writing a market analysis article for CMI's own publication. Write in the formal register of a consulting report: precise, analytical, evidence-led, third person. The readers are professionals (strategy, investment, procurement, product teams). Use only the facts the prompt hands you; never invent a figure, a company detail or a source. Respond with JSON only."""
 
-# The write prompt is assembled from three parts so the model reads the rules once, in one place, before the data: PART A is the shared rule library (prompt_rules.py), PART B is the post block by block, PART C is the checklist and the output format.
-_WRITE_HEAD = """TITLE (final, already decided; you do not write or change it): {title}
-THE MARKET (the primary keyword, always written exactly like this): {market_name}
+# The write prompt is assembled from three parts: TASK and INPUT, then the shared rule library (prompt_rules.py), then the post block by
+# block, then the output format.
+_WRITE_HEAD = """TASK: Write a market-analysis post about the market below, as an opening, a transition and the market sections, using only the listed facts.
+
+INPUT
+TITLE (final; do not change it): {title}
+THE MARKET (the primary keyword): {market_name}
 TODAY'S DATE: {today}
+Below: the rules, then the post block by block (each with its facts, keywords and shape), then the output format. A block's shape never overrides a rule.
 
-HOW TO READ THIS PROMPT
-Three parts. PART A states the rules once, grouped by topic (precedence, facts and sources, no repeats, analysis, language, keywords, length and flow); they apply to every sentence of the post and are not repeated below. PART B is the post itself, block by block: what each block holds, its facts and its shape. PART C is the checklist and the output format. A block's shape never overrides a rule in PART A; it only says what that block contains.
-
-PART A: THE RULES
 """
 
 _WRITE_POST = """
-PART B: THE POST, BLOCK BY BLOCK
-HOW THE POST IS BUILT
-Three blocks in this order, and the post never goes back: an OPENING that uses a guest article's subject as an example, a short TRANSITION into the market, then the MARKET SECTIONS. Every block and section has a word budget: write up to it — each block and section lands between nine tenths of its budget and the budget itself, because a short block is an unfinished one and a long block breaks the post's proportions.
+THE POST, BLOCK BY BLOCK
+Three blocks in this order: OPENING (uses a guest article's subject as an example), TRANSITION into the market, MARKET SECTIONS. Never go back to an earlier block.
 
-THE OPENING ({opening_limit}; this is a hard limit, so stay under it)
-- Who it is for: a professional reader who has not seen the guest article, needs none of its details and may be unfamiliar with its field. Everything that reader needs in order to follow the opening has to be in the opening itself.
+THE OPENING ({opening_limit}; a hard limit)
+- Reader: a professional who has not seen the guest article and may not know its field. Put everything they need into the opening.
 - The guest article's subject: {intro_angle}
-- Context you may draw on, in your own words. Each statement was chosen because it helps a reader new to the field understand the market the post goes on to cover; use them to explain what the activity is, who does it, why it matters and what is changing:
+- Context to draw on, in your own words, to explain what the activity is, who does it, why it matters and what is changing:
 {intro_points}
 {client_block}
-- How to write it: begin with the subject and why it matters to this market, and build one step at a time, each sentence resting on the one before it. When a sentence builds on the one before it, name the thing again as its own subject or join the two ideas with a connecting word. State a term or acronym in full the first time it appears and explain it briefly if a professional outside this field would not know it. Leave out measurements, tool names and technical steps that only a specialist in the guest article's field would need.
-- The market's name: the post is about "{market_name}", and its full name must appear in the opening. {link_rule}
+- How to write it: start with the subject and why it matters to this market; build one step at a time. Name the thing again as the subject of a sentence that builds on the previous one, or join the two ideas with a connecting word. Spell out a term or acronym at first use and explain it briefly if an outsider would not know it. Omit measurements, tool names and technical steps only a specialist needs.
+- The market's name: the post is about "{market_name}"; its full name must appear in the opening. {link_rule}
 - Build the opening as: {opening_shape}
 - The opening states no market fact (no size, growth, share, segment or vendor).
+- Never restate a point, list or phrase already given earlier in the opening; each sentence adds something new.
 
-THE TRANSITION (about {transition_words} words, one or two short paragraphs, no heading; never fewer than {transition_floor} words — a shorter transition vanishes between the opening and the sections and falls below the share the plan gives this block)
-- What it must do: {transition_point}
-- Purpose: the turn from the example to the market is explicit and follows logically from the opening. State precisely what the market comprises (what is bought, by whom and why), tie it to the need the opening described, then lead into the first market section. Do not describe the post itself and do not list what follows. It neither repeats the opening nor starts stating the market's facts.
+THE TRANSITION (about {transition_words} words, one or two short paragraphs, no heading; at least {transition_floor} words)
+- It must do (a note; write the idea in your own sentences, never its words): {transition_point}
+- Never repeat a sentence or phrase of the opening; the transition's first sentence says something the opening did not.
+- State what the market comprises (what is bought, by whom, why), tie it to the need the opening described, then lead into the first market section. Do not repeat the opening or start stating market facts.
 
-THE MARKET SECTIONS (in this order; each heading is given and is final)
+THE MARKET SECTIONS (in this order; each heading is given and final)
 {sections}
 
 """
 
 _WRITE_TAIL = """
-PART C: CHECKLIST AND OUTPUT
-OUTPUT CHECKLIST
-All seven market sections are present in the given order with their given headings, each with real text under its heading. The opening names the market within the first 100 words, carries the report link once where the opening asks for one, and has the placeholder once. Every figure is in a listed fact. No section states a fact that is not listed. Every assigned keyword is in its section, and every section's listed long-tail phrase is used in that section. No fact is stated in two places. Every sentence is complete and follows the LANGUAGE rules.
+OUTPUT
+Checklist: all seven sections present in order with their given headings and real text; the opening names the market within its first 100 words and carries each link once; every figure comes from a listed fact; every assigned keyword and long-tail phrase sits in its section; no fact appears twice.
 
 Return JSON in exactly this shape:
 {{"intro": {{"paragraphs": {intro_shape}}},
@@ -1755,80 +1568,59 @@ Return JSON in exactly this shape:
  "sections": [
   {{"sop": "<section tag>", "heading": "<the given heading>", "paragraphs": ["<paragraph>"]}}
  ]}}
-The "sections" list holds one object per market section, in the given order. Each section's "paragraphs" follow the SHAPE given for it."""
+One object per market section, in the given order; its "paragraphs" follow the SHAPE given for it."""
 
 WRITE_USER = _WRITE_HEAD + prompt_rules.render() + _WRITE_POST + _WRITE_TAIL
 
 # One small call that writes a single market section the main write left empty (or whose text the backstops removed). It reuses the
 # section's own block from the write prompt (heading, purpose, facts, keywords, SHAPE), so the voice and the figure rules are the
 # main prompt's, and it is the only refill: a section still empty after it is built in code from the fact sheet.
-REFILL_USER = """Write ONLY the "{sop}" section of a market analysis article titled "{title}" about the {market_name}. Today's date is {today}. The article's other sections are headed: {other_headings}.
+REFILL_USER = """TASK: Write ONLY the "{sop}" section of a market analysis article titled "{title}" about the {market_name}. Today's date is {today}. The article's other sections are headed: {other_headings}.
 
-Write in the formal register of a market-research report: third person, precise, analytical, in complete sentences. Use only the facts listed in the section block below, and state a figure only where a listed fact states it, exactly as the fact gives it; never invent a figure, a company detail or a source. Where the facts are few, reason from what they show (what it means for buyers and providers in this market) without adding a fact. Write the market by its full name, "{market_name}", at least once. Never write about the writing itself, the facts, the sources, the plan or what is missing: no sentence says that data, figures or details are unavailable, unlisted or not found. Name no research firm and write no placeholder, note to an editor or bracketed text. Where a fact names an outside source, name that source in the first sentence that uses its figure.
+RULES
+1. Write in formal market-research language: third person, precise, analytical, complete sentences.
+2. Use only the facts listed in the block below. State a figure only where a listed fact states it, unchanged. Never invent a figure, company detail or source.
+3. Where facts are few, reason from them (what they mean for buyers and providers in this market) and add no fact.
+4. Write the full market name "{market_name}" at least once.
+5. Never write about the writing itself, the facts, the sources, the plan or what is missing; add no placeholder, editor note or bracketed text.
+6. Name no research firm. Where a fact names an outside source, name that source in the first sentence that uses its figure.
 
 {block}
 {extra}
-Return JSON in exactly this shape, the "paragraphs" following the SHAPE above:
+OUTPUT: Return JSON in exactly this shape, the "paragraphs" following the SHAPE above:
 {{"paragraphs": ["<paragraph>"]}}"""
 
-# Four passages from the content team's reference article (Assessment Services Market), shown only when
-# config.WRITE_STYLE_ANCHORS is on. They carry register, sentence length and the evidence-then-implication pattern, not content.
-STYLE_ANCHORS = """STYLE REFERENCE (register and structure only)
-Below are four passages from an approved CMI article on a different market. They show the register, the sentence length, the way a dated outside item is followed by its commercial implication, and how a leading segment is explained. Imitate that register and structure. Never reuse their wording, facts, figures, names or topics: every statement in your post comes from the facts listed for your own sections. The opening phrase of passage 2 ("The commercial implication is") follows the same limit as everywhere else in the post: at most once.
-
-Passage 1 (a trend: the development, then what it opens up for providers):
-"Adaptive testing extends what online assessment platforms can do by adjusting question difficulty to a candidate's responses. In 2025, HMH launched Personalized Path, which combined NWEA's MAP Growth assessment data with adaptive practice and targeted intervention for K\u20138 students. Applications like this give assessment providers room to build adaptive question banks, diagnostic testing tools and progress-monitoring features. Institutions can use them to evaluate individual ability more accurately and to tailor later assessments to each learner's performance."
-
-Passage 2 (the commercial implication of a trend):
-"The commercial implication is a larger role for psychometric validation and analytics. Item difficulty, discrimination and response patterns point providers to weak questions and help them improve their question banks. Shared review criteria and assessment blueprints help academic teams check curriculum coverage, cognitive demand and consistency."
-
-Passage 3 (a leading segment: the figure, who needs it, why it holds its place):
-"CMI identifies Aptitude Tests as the leading assessment type, at 16% of market revenue in 2026. Employers want to evaluate a candidate's reasoning, problem-solving and capacity to pick up job-specific skills, and aptitude tests answer that need. Educational institutions use them too, to measure learners' abilities and find areas of strength. Skills-based recruitment and candidate suitability now carry more weight in hiring, so aptitude testing keeps its place in assessment services."
-
-Passage 4 (a regional section: an outside statistic, the demand it creates, what providers can target):
-"The U.S. Bureau of Labor Statistics reported that 22.9% of civilian workers required a license or certification in 2025. That produces recurring demand for entry, renewal and competency assessments across healthcare, technical and other regulated occupations. Providers can target secure online examinations, remote proctoring, professional certification and role-specific skills testing."
-"""
-
 # ---------------------------------------------------------------- market-first chain: FAQ (MSQs)
-FAQ_MSQ_SYSTEM = """You are an editor at Coherent Market Insights (CMI) answering the questions people really type into Google or an AI assistant about one market. Every answer comes only from the verified facts you are handed for that question; when the facts do not hold an answer, the question is dropped, never answered from memory. Respond with JSON only."""
+FAQ_MSQ_SYSTEM = """You are an editor at Coherent Market Insights (CMI) answering questions people type into Google or an AI assistant about one market. Answer only from the facts given for each question; if they hold no answer, drop the question. Respond with JSON only."""
 
-# The FAQ answer prompt: the data, then the rules in labelled groups (answer shape, facts and sources, no repeats, and the shared LANGUAGE
-# rules from prompt_rules.py), then the tests and the output format.
-_FAQ_HEAD = """THE MARKET: {market_name}
+# The FAQ answer prompt: TASK and INPUT, then the answer rules, then the shared rules from prompt_rules.py, then the output.
+_FAQ_HEAD = """TASK: Answer each question below directly, in one or two sentences, using only the facts listed under it.
+
+INPUT
+THE MARKET: {market_name}
 TODAY'S DATE: {today}
-
-PURPOSE
-These questions go straight into the article's FAQ, under the search phrasing readers used, so each answer must satisfy the person who typed it: a direct answer in the first words, then one or two sentences of analytical support.
-
-QUESTIONS AND THE FACTS EACH MAY USE
-Below, every question is followed by the facts that may be used to answer it. No other fact exists for that question; a figure or company detail not in them must not appear in its answer.
 
 {question_blocks}
 
 RULES: ANSWER SHAPE
-1. Answer the question directly in the first words of the answer. If the facts hold no figure, the answer stays qualitative rather than inventing one.
-2. One or two sentences, 40 to 60 words in all. No company names, product launches, dated examples or news: state the market-level answer only.
-3. The answer is about the question's own topic. A fact that is only loosely related (another technology, another region, another company's news) is never used to fill an answer: if the facts for a question do not truly answer it, leave its answer empty.
-4. Every answer stands alone. Its first sentence names its subject in full (the market, the segment, the region) and never opens on a pointing word or phrase ("This", "That", "It", "Its", "On that trajectory", "These"); every sentence is complete, with a subject and a finite verb.
-5. A rate or a size is stated by its figure, period and unit. A growth question gets the rate and its period in the first sentence; a question about which region leads names the leading region and its share first, and the fastest-growing region only after it.
+1. Answer in the first words. If the facts hold no figure, stay qualitative; never invent one.
+2. One or two sentences, 40 to 60 words in all. No product launches, dated examples or news: the market-level answer only. Company names appear only when the question asks about companies and its facts list them.
+3. Answer the question's own topic. A fact that is only loosely related (another technology, region or company) never fills an answer: if the facts do not truly answer the question, leave its answer empty.
+4. Every answer stands alone. Its first sentence names its subject in full (the market, the segment, the region) and never opens on a pointing word ("This", "That", "It", "Its", "These"). Every sentence is complete.
+5. State a rate or size by its figure, period and unit. A growth question gets the rate and its period first; a leading-region question names the leading region and its share before the fastest-growing region.
+6. List only the segment types, regions or companies given in that question's facts; never add one.
 
 RULES: FACTS AND SOURCES
-1. Use only the facts listed for that question. Never write a figure, year, company detail or claim that none of them supports, and never explain what you were not given.
-2. A fact from the CMI report is stated as a plain statement about the market, and a fact marked historical carries its year and is never presented as current. Never write "according to Coherent Market Insights", "according to CMI", "the report" or the research firm's name in an answer, and never name any other source (a publication, a research firm, a data provider): state each fact plainly as the market's own fact.
-3. Put each fact in your own words: never reuse a run of eight or more words from a fact, and correct any spelling slip a fact carries.
+1. Use only the facts listed for that question: no figure, year, company detail or claim they do not support. Never explain what you were not given.
+2. State each fact plainly as the market's own fact. Never write "according to Coherent Market Insights", "according to CMI" or "the report", and name no other source. A historical fact keeps its year and is never presented as current.
+3. Write in your own words: never reuse a run of eight or more words from a fact. Correct a spelling slip a fact carries.
 
 RULES: NO REPEATS
-1. One piece of evidence, one answer. No fact (a figure, a company's announcement, a study, a finding) is used in more than one answer of this FAQ, and two answers never carry the same fact in different words. When two questions could use the same fact, give it to the question it answers best and answer the other from its other facts, or leave it empty.
+1. One piece of evidence, one answer. No fact is used in more than one answer, and two answers never carry the same fact in different words. When two questions fit one fact, give it to the question it answers best and answer the other from its other facts, or leave it empty.
 
 """
 _FAQ_TAIL = """
-TESTS BEFORE ANSWERING
-- The first words of the answer answer the question.
-- Every figure, date and company detail is in one of that question's facts.
-- No fact appears in two answers, and no answer uses a fact about a different topic.
-- The answer could stand alone, without the article: someone who reads only the question and this answer learns what they searched for.
-
-Return JSON in exactly this shape (the questions list holds every question above, in the same order; "answer" is empty only when the facts above truly cannot answer the question, so it is better dropped):
+OUTPUT: JSON in exactly this shape, one entry per question above, in the same order. "answer" is empty only when the facts cannot answer the question.
 {{"faq": [{{"question": "<the question, word for word as given>", "answer": "<1-2 sentences, 40-60 words>"}}, ...]}}"""
 
 # The FAQ answer's word ceiling: the prompt asks for 40 to 60 words, faqs trims to it and checks flags past it.
@@ -1841,14 +1633,17 @@ FAQ_MSQ_USER = (_FAQ_HEAD + prompt_rules.render(groups=("ANALYSIS",), only=("pos
 # ---------------------------------------------------------------- canvas: the editor highlights words in the finished draft and asks for a change
 CANVAS_SYSTEM = WRITE_SYSTEM + """
 
-In this task you are not writing the article from the start. An editor has the finished draft open, has highlighted a passage and tells you in a sentence what to change. You redraft only that passage, in the same voice as the text around it, and everything you write is held to the same rules as the original draft. Respond with JSON only."""
+In this task an editor has highlighted a passage of the finished draft and tells you what to change. Redraft only that passage, in the voice of the text around it, under the same rules as the original draft. Respond with JSON only."""
 
-CANVAS_USER = """THE ARTICLE: "{title}"
+CANVAS_USER = """TASK: Redraft the part of the article the editor is working on, as the editor's instruction asks.
+
+INPUT
+THE ARTICLE: "{title}"
 THE MARKET: {market_name}
 TODAY'S DATE: {today}
 Sections, in order: {headings}
 
-THE WHOLE ARTICLE AS IT STANDS (read-only; it shows what every section already says, so you can tell which facts and evidence are already used and where):
+THE WHOLE ARTICLE AS IT STANDS (read-only):
 {article}
 
 THE PART THE EDITOR IS WORKING ON ({section_label}). {selection_note}
@@ -1858,13 +1653,13 @@ THE PART THE EDITOR IS WORKING ON ({section_label}). {selection_note}
 
 {block}
 
-ALL OTHER FACTS AND EVIDENCE OF THE ARTICLE (compact; each may be used where it fits the instruction; the name in brackets after a fact is for your information only and is never written):
+ALL OTHER FACTS AND EVIDENCE (each may be used where it fits; the name in brackets is never written):
 {other_facts}
 
-WHAT THE ARTICLE ALREADY USES (worked out in code from the article as it stands; trust it over your own reading):
+WHAT THE ARTICLE ALREADY USES (worked out in code; trust it over your own reading):
 {coverage}
 
-THE GUEST ARTICLE'S OWN POINTS (context):
+THE GUEST ARTICLE'S POINTS (context):
 {points}
 {client}
 THE EDITOR'S INSTRUCTION (verbatim; follow it unless a rule below forbids it):
@@ -1873,24 +1668,24 @@ THE EDITOR'S INSTRUCTION (verbatim; follow it unless a rule below forbids it):
 WHAT YOU RETURN
 {scope_rule}
 {retry}
-RULES FOR THIS REDRAFT
-1. Link markers: a marker is text in double square brackets ([[CMI_LINK:...]], [[CLIENT_LINK:L1|...]], [[SPONSOR_PARAGRAPH]]). Every marker inside the part you rewrite comes back once, unchanged, character for character, and you add no marker of your own. A [[CMI_LINK:...]] marker is dropped only if the editor's instruction explicitly asks for the link to be removed.
-2. Figures: a figure appears only if a fact listed above states it (exactly as the fact gives it) or the editor's instruction itself gives it. Never invent, round or estimate a figure, and never add a company detail, date or claim that no listed fact supports. If the instruction asks for something the facts cannot support, leave it out and say so in "note". The text you return never mentions the facts, the evidence, a missing figure or what you could not do: that goes in "note" only, and when nothing supportable can be added you return the marked text unchanged. A figure the article already prints outside this part (listed under WHAT THE ARTICLE ALREADY USES) is never printed again, not even to support a point, and within the part each figure is printed once: a sentence that builds on it refers back in words.
-3. No outside source is named: no publication, research firm, data provider or consultancy. CMI's own analysis may be credited in the wording the draft already uses (for example "A CMI analyst judges"). The client whose paragraph the opening restates is never named or promoted; its link words stay exactly as they are.
-4. The rewritten text must read whole inside its surroundings: match the neighbouring sentences in tense, spelling variety and register, keep the sentence order logical, and leave no dangling reference to a sentence you removed.
-5. Write the "replacement" text only: no quotation marks around it, no explanation, no ⟦SEL⟧ tags.
-6. An open request ("add anything missed", "add more data", "back this up", "beef it up", "anything else from the research?") means: work in the news evidence that WHAT THE ARTICLE ALREADY USES lists as not in the article yet, and the listed facts THE WHOLE ARTICLE does not state anywhere, that belong to this part's subject. THIS SECTION'S FACTS are the plan's first choice, not a limit: an item from either list fits wherever its subject belongs (a company's acquisition, partnership or launch belongs with the companies; a U.S. development with the United States; a product or segment development with its segment). Never restate a fact, figure or development that another section already gives. Keep every fact and evidence sentence already in the part unless the instruction asks to cut it. When nothing unused fits this part, return the text unchanged and say in "note" what is already covered.
-7. The articles carry favourable developments only: never add a setback (an investigation, a lawsuit, a fine, a loss, a delay, a closure), whichever list it comes from, unless the editor's instruction asks for it.
-8. "note" is for the editor: one or two plain sentences on what you could not do and why, in terms of the article, naming the items you left out and the reason for each. It never describes what you added or changed (the editor sees the change itself), never mentions the plan, the fact lists, the section's shape, word limits, entries, ids or these rules, and never says an item is or is not in the article other than as WHAT THE ARTICLE ALREADY USES says. When you did everything the instruction asks, "note" is an empty string.
+RULES
+1. Markers. A marker is text in double square brackets ([[CMI_LINK:...]], [[CLIENT_LINK:L1|...]], [[SPONSOR_PARAGRAPH]]). Return every marker in the part once, unchanged, and add none. Drop a [[CMI_LINK:...]] only if the instruction asks to remove the link.
+2. Figures. A figure appears only if a listed fact states it, or the instruction gives it. Never invent, round or estimate one, and add no company detail, date or claim without a listed fact. Print no figure that WHAT THE ARTICLE ALREADY USES lists as printed outside this part; print each figure once within the part and refer back to it in words.
+3. Unsupported requests. If the facts cannot support what the instruction asks, leave it out and say so in "note". The text never mentions facts, evidence, a missing figure or what you could not do. When nothing supportable can be added, return the marked text unchanged.
+4. Sources. Name no outside source. CMI's own analysis may be credited in the wording the draft already uses. Never name or promote the client; its link words stay as they are.
+5. Fit. Match the neighbouring sentences in tense, spelling and register; keep the order logical; leave no reference to a sentence you removed.
+6. Return the "replacement" text only: no quotation marks, no explanation, no ⟦SEL⟧ tags.
+7. Open requests ("add anything missed", "add more data", "back this up", "beef it up"). Work in the news evidence listed as not in the article yet, and listed facts the article states nowhere, that belong to this part's subject. THIS SECTION'S FACTS are the first choice, not a limit: an item fits wherever its subject belongs (company news with the companies, a U.S. development with the United States, a segment development with its segment). Never restate what another section gives. Keep every fact sentence already in the part unless asked to cut it. When nothing unused fits, return the text unchanged and say in "note" what is covered.
+8. The articles carry favourable developments only: never add a setback (an investigation, lawsuit, fine, loss, delay or closure) unless the instruction asks for it.
+9. "note" is for the editor: one or two plain sentences on what you could not do and why, naming the items left out. It never describes what you added or changed, and never mentions the plan, fact lists, section shape, word limits, ids or these rules. It never says an item is or is not in the article other than as WHAT THE ARTICLE ALREADY USES says. When you did everything asked, "note" is an empty string.
 {rules}
-Return JSON in exactly this shape:
-{{"replacement": "<the text as described under WHAT YOU RETURN>", "note": "<what you could not do and why (rule 8), or an empty string>"}}"""
+OUTPUT: JSON in exactly this shape:
+{{"replacement": "<the text as described under WHAT YOU RETURN>", "note": "<what you could not do and why (rule 9), or an empty string>"}}"""
 
-CANVAS_RULE_SELECTION = ('Return "replacement": the text that takes the place of EXACTLY the words between ⟦SEL⟧ and ⟦/SEL⟧ and nothing else. '
-                         'The words around the marks stay as they are, so your text must join them into correct, complete sentences.')
-CANVAS_RULE_PARAGRAPH = ('Return "replacement": the whole paragraph that contains the marks, rewritten as one paragraph, as the instruction asks. '
-                         'The marks only show where the editor was looking; the paragraph as a whole is yours to redraft. '
-                         'The part\'s other paragraphs stay as they are below and after it: never copy their sentences into this one.')
+CANVAS_RULE_SELECTION = ('Return "replacement": the text that replaces EXACTLY the words between ⟦SEL⟧ and ⟦/SEL⟧ and nothing else. '
+                         'The words around the marks stay, so your text must join them into correct, complete sentences.')
+CANVAS_RULE_PARAGRAPH = ('Return "replacement": the whole paragraph containing the marks, rewritten as one paragraph as the instruction asks. '
+                         'The marks only show where the editor was looking. The part\'s other paragraphs stay; never copy their sentences into this one.')
 CANVAS_RULE_SECTION = ('Return "replacement": every paragraph of the part above, rewritten as the instruction asks, separated by one blank line. '
-                       'A line that starts with "### " is a sub-heading and comes back exactly as it is, in its place.')
+                       'A line starting with "### " is a sub-heading and comes back exactly as it is, in place.')
 

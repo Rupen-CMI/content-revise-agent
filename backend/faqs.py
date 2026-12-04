@@ -99,6 +99,28 @@ def _company_names(text: str) -> set[str]:
     return {w for w in re.findall(r"\b[A-Z][a-z]{2,}\b", text or "") if w.lower() not in _GENERIC_CAPS}
 
 
+def _without_opener(sentence: str) -> str:
+    """The sentence without its first word when that word stands alone as a capital ("Artificial intelligence is ..."): a sentence's
+    first capital is grammar, not a name. A capitalised run ("Acme Corp opened ...") keeps its first word."""
+    m = re.match(r"\s*[A-Z][A-Za-z]*\s+(?=(\S+))", sentence)
+    if m and not re.match(r"[A-Z]", m.group(1)):
+        return sentence[m.end():]
+    return sentence
+
+
+def _spelled_acronym_words(sentence: str, acronyms: set[str]) -> set[str]:
+    """Words of a capitalised run whose initials spell an acronym the question, facts or draft use ("Artificial Intelligence" for AI)."""
+    words = re.findall(r"\b[A-Za-z][A-Za-z-]*\b", sentence)
+    out: set[str] = set()
+    for ac in acronyms:
+        n = len(ac)
+        for i in range(len(words) - n + 1):
+            run = words[i:i + n]
+            if "".join(w[0] for w in run).upper() == ac:
+                out |= set(run)
+    return out
+
+
 def strip_unsupported(q: dict, sources: list[dict], answer: str, draft_text: str, logger: logging.Logger) -> str:
     """Remove the sentences of `answer` that hold a figure, year or company detail which neither a fact assigned to
     this question supports nor the draft states (the FAQ never contradicts the article it sits under). A sentence left
@@ -113,6 +135,7 @@ def strip_unsupported(q: dict, sources: list[dict], answer: str, draft_text: str
     # A capitalised word that the article or a fact also writes in lower case is an ordinary word that opened a sentence
     # ("Demand rose", "Machine translation", "Deal"), not a company: only words never seen in lower case can be names.
     plain_words = set(re.findall(r"\b[a-z]{3,}\b", " ".join([draft_text, q["question"]] + [s["text"] + " " + s.get("detail", "") for s in sources])))
+    acronyms = set(re.findall(r"\b[A-Z]{2,6}\b", " ".join([draft_text, q["question"]] + [s["text"] + " " + s.get("detail", "") for s in sources])))
     kept = []
     for sentence in _SENTENCE_SPLIT_RE.split(answer or ""):
         if not sentence.strip():
@@ -122,7 +145,8 @@ def strip_unsupported(q: dict, sources: list[dict], answer: str, draft_text: str
             logger.info(f"[faq] {q['id']}: sentence dropped, a figure no fact supports ({', '.join(bad_numbers)}): "
                         f"{sentence.strip()[:110]}")
             continue
-        names = {n for n in _company_names(sentence) - allowed_names if n.lower() not in plain_words}
+        names = {n for n in _company_names(_without_opener(sentence)) - allowed_names - _spelled_acronym_words(sentence, acronyms)
+                 if n.lower() not in plain_words}
         if names:
             logger.info(f"[faq] {q['id']}: sentence dropped, it names {', '.join(sorted(names))} which no fact for "
                         "this question names")
@@ -137,14 +161,16 @@ _DATED_RE = re.compile(r"\b(?:january|february|march|april|may|june|july|august|
                        r"|\b(?:19|20)\d{2}\s+q[1-4]\b", re.IGNORECASE)
 
 
-def _trim_answer(answer: str, logger: logging.Logger) -> str:
+def _trim_answer(answer: str, logger: logging.Logger, drop_dated: bool = True) -> str:
     """The length backstop: no sentence carrying a month-and-year date, at most the first two sentences, and when
-    the answer still runs past prompts.FAQ_ANSWER_MAX_WORDS words, cut at the last full sentence within that many words."""
+    the answer still runs past prompts.FAQ_ANSWER_MAX_WORDS words, cut at the last full sentence within that many words.
+    drop_dated=False keeps month-and-year sentences (an answer taken from the finished post may state a dated
+    statistic the post itself carries)."""
     sentences = []
     for s in (x.strip() for x in _SENTENCE_SPLIT_RE.split(answer)):
         if not s:
             continue
-        if _DATED_RE.search(s):
+        if drop_dated and _DATED_RE.search(s):
             logger.info(f"[faq] sentence dropped, it carries a dated example: {s[:110]}")
             continue
         sentences.append(s)

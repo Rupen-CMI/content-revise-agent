@@ -264,6 +264,7 @@ check("headings: the label-style report_context heading is replaced by the plain
 # ------------------------------------------------------------------ facts
 raw = good_plan()
 raw["sections"][1]["facts"] = ["fs.drivers.0", "fs.nope", "fs.size", "fs.players", "W1"]
+raw["sections"][1]["trend_groups"] = [{"trend": "a", "facts": ["fs.drivers.0"]}, {"trend": "b", "facts": ["W1"]}]
 raw["sections"][5]["facts"] = ["fs.players", "W1"]
 p = plan_of(raw)
 check("facts: unknown ids, headline figures outside report_context and facts in the wrong section are dropped",
@@ -669,8 +670,8 @@ check("trend groups: a bare trend stays bare even while another holds two news i
       [x["facts"] for x in g] == [["W1", "W2"], ["W3"], []], str(g))
 g = planning._trend_groups(
     [{"trend": "A", "facts": ["W1"]}, {"trend": "B", "facts": ["W2"]}, {"trend": "C", "facts": []}], ["W1", "W2", "W4"], _TextInp, lambda m: None)
-check("trend groups: a leftover that resembles no trend goes to the one with the fewest facts",
-      g[2]["facts"] == ["W4"], str(g))
+check("trend groups: a news leftover that shares no two distinctive words with any trend is dropped, not forced into one",
+      [x["facts"] for x in g] == [["W1"], ["W2"], []], str(g))
 
 # ------------------------------------------------------------------ one event is one fact
 def news(nid, fact, source, detail=""):
@@ -884,16 +885,16 @@ check("eligibility: every fact's printed suits are exactly its table sections (t
       all(suits.get(fid) == set(it["sections"]) for fid, it in inp.items.items() if not it.get("auto") and it["sections"]),
       str({fid: (suits.get(fid), it["sections"]) for fid, it in inp.items.items() if suits.get(fid) != set(it["sections"])}))
 check("eligibility: the prompt's rule is generated from the same table",
-      "the segmentation section takes only the segment lists" in text
+      "Segmentation takes only the segment lists" in text
       and "may back a trend or a sub-segment" in text
-      and "A U.S. fact belongs to the U.S. section and to no other" in text)
+      and "A U.S. fact belongs to the U.S. section only" in text)
 
 
 def kept_in(fid: str, sop: str, inputs: planning.PlanInputs) -> bool:
     raw = good_plan()
     for s in raw["sections"]:
         s["facts"] = []
-    raw["sections"][1]["trend_groups"] = []
+    raw["sections"][1]["trend_groups"] = [{"trend": "x", "facts": [fid]}] if sop == "trends" else []
     next(s for s in raw["sections"] if s["sop"] == sop)["facts"] = [fid]
     return fid in S(plan_of(raw, inputs), sop)["facts"]
 
@@ -903,6 +904,81 @@ check("eligibility: the validator keeps a fact in every section its suits list a
       and not kept_in("W3", "report_context", inp)
       and kept_in("fs.segments.0", "segmentation", inp) and not kept_in("fs.segments.0", "subsegment", inp)
       and not kept_in("fs.size", "trends", inp))
+
+# ------------------------------------------------------------------ top drivers open trends; distinctive-word matching; complete-linkage clusters
+def top_inputs() -> planning.PlanInputs:
+    inp_t = make_inputs()
+    inp_t.items["fs.drivers.1"] = item("fs.drivers.1", "drivers", "Rising biologics pipelines expand outsourced antibody manufacturing capacity.", {"trends"})
+    inp_t.items["W5"] = item("W5", "evidence", "Outsourced antibody manufacturing slots filled at Orion Labs in October.", {"trends"}, tags=["trends"], source="Site, 2026-10")
+    return inp_t
+
+
+def top_plan(groups, facts, inp_t=None, context_facts=("fs.size", "fs.cagr")):
+    raw = good_plan()
+    raw["sections"][0]["facts"] = list(context_facts)
+    raw["sections"][1]["facts"] = list(facts)
+    raw["sections"][1]["trend_groups"] = groups
+    raw["sections"][6]["facts"] = []
+    return plan_of(raw, inp_t or top_inputs())
+
+
+p = top_plan([{"trend": "a", "facts": ["fs.opportunities.0"]}, {"trend": "b", "facts": ["W1", "W5"]}, {"trend": "c", "facts": ["fs.restraints.0"]}],
+             ["fs.opportunities.0", "W1", "W5", "fs.restraints.0"])
+tg = S(p, "trends")["trend_groups"]
+check("top drivers: both missing from the plan, they open the groups of an opportunity and of a driverless group",
+      tg[0]["facts"][0] == "fs.drivers.0" and tg[1]["facts"][0] == "fs.drivers.1" and len(tg) == 3, str(tg))
+check("top drivers: a group whose opener was replaced loses the old opener's trend name (the writer names it from its facts)",
+      tg[0]["trend"] == "" and tg[1]["trend"] == "", str(tg))
+check("top drivers: the displaced group keeps only a news item sharing two distinctive words with the new opener",
+      "W5" in tg[1]["facts"] and "W1" not in S(p, "trends")["facts"], str(tg))
+check("top drivers: every change is logged and no fact repeats",
+      any("top driver fs.drivers.0" in r for r in p["repairs"])
+      and len([f for g in tg for f in g["facts"]]) == len({f for g in tg for f in g["facts"]}) and all(len(g["facts"]) <= 3 for g in tg),
+      str(p["repairs"]))
+p = top_plan([{"trend": "a", "facts": ["W1"]}, {"trend": "b", "facts": ["fs.restraints.0"]}, {"trend": "c", "facts": []}],
+             ["fs.drivers.0", "W1", "fs.restraints.0"])
+tg = S(p, "trends")["trend_groups"]
+check("top drivers: an ungrouped top driver opens a trend (the empty one), not appended to the trend it resembles",
+      tg[2]["facts"][:1] == ["fs.drivers.0"] and not any(f == "fs.drivers.0" for f in tg[0]["facts"] + tg[1]["facts"]), str(tg))
+p = top_plan([{"trend": "a", "facts": ["W1"]}, {"trend": "b", "facts": ["fs.restraints.0"]}, {"trend": "c", "facts": []}],
+             ["W1", "fs.restraints.0"], context_facts=("fs.size", "fs.cagr", "fs.drivers.0"))
+check("top drivers: a top driver already used in another section is left there (no repeat)",
+      "fs.drivers.0" not in S(p, "trends")["facts"] and "fs.drivers.0" in S(p, "report_context")["facts"], str(S(p, "trends")["trend_groups"]))
+
+
+class _BareInp:
+    market_name = "Biologics Market"
+    items = {"fs.drivers.0": {"kind": "drivers", "text": "Biologics demand rises on monoclonal antibody uptake."},
+             "W9": {"kind": "evidence", "text": "An Ebola antibody deal was signed by Orion Pharma."},
+             "W10": {"kind": "evidence", "text": "Monoclonal antibody uptake lifts biologics output at Orion."}}
+
+
+def _bare(spare_ids):
+    taken = []
+    g = planning._trend_groups([{"trend": "Biologics demand", "facts": ["fs.drivers.0"]}, {"trend": "x", "facts": []}, {"trend": "y", "facts": []}],
+                               ["fs.drivers.0"], _BareInp, lambda m: None, spare=lambda: list(spare_ids), claim=taken.append)
+    return g, taken
+
+
+g, taken = _bare(["W9"])
+check("distinctive words: a news item sharing one word with a bare trend is NOT given to it", "W9" not in g[0]["facts"] and taken == [], str(g))
+g, taken = _bare(["W9", "W10"])
+check("distinctive words: a news item sharing two distinctive words is given to the bare trend", g[0]["facts"] == ["fs.drivers.0", "W10"], str(g))
+check("distinctive words: the market name's words and words most topic items share are not distinctive",
+      planning._common_stems_of({f"W{n}": {"kind": "evidence", "text": f"Widget deal {n} abroad", "detail": ""} for n in range(6)}, "Widget Market")
+      >= planning._topic_stems("widget deal"))
+
+mk = lambda text: {"kind": "evidence", "text": text, "detail": "", "source": ""}  # noqa: E731
+cl = planning.topic_clusters({"X": mk("Cell line development outsourcing grows for protein therapeutics makers"),
+                              "Y": mk("Cell line development platforms expand")}, "Cell Line Development Market")
+check("clusters: two facts sharing only the market name's words are not one cluster", cl["X"] != cl["Y"], str(cl))
+cl = planning.topic_clusters({"A": mk("zorbex quantal mirtel plonk"), "B": mk("quantal mirtel plonk vexor trindle sabel"),
+                              "C": mk("vexor trindle sabel kolmar")})
+check("clusters: no chaining, A~B and B~C but A!~C do not become one cluster", cl["A"] == cl["B"] and cl["C"] != cl["B"], str(cl))
+
+_ts = planning._topic_stems("Sartorius is integrating AI-driven tools into CHO cell line development")
+check("topic stems: short acronyms AI and CHO are kept", "ai" in _ts and "cho" in _ts, str(_ts))
+check("topic stems: US is not a topic word", "us" not in planning._topic_stems("the US market grew"))
 
 print()
 if FAILURES:

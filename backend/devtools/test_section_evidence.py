@@ -763,7 +763,7 @@ check("planner: a fixed pair that no longer matches the sheet falls back to the 
 p5 = planning.validate_plan(raw_plan([]), inputs_for([]), LOG)
 check("planner: with no fixed pair the old defaults still work", sub_of(p5) == sub_of(p4), str(sub_of(p5)))
 check("planner: the prompt says the two sub-segments are given and lists them",
-      "you do not choose them" in planning.build_prompt(inputs_for(SUBS)) and "- Software (from the split By Type)" in planning.build_prompt(inputs_for(SUBS))
+      "copy exactly those two" in planning.build_prompt(inputs_for(SUBS)) and "- Software (from the split By Type)" in planning.build_prompt(inputs_for(SUBS))
       and "not fixed" in planning.build_prompt(inputs_for([])))
 
 # ------------------------------------------------------------------- minimums as warnings: ONE SELECT, no top-up, no second search

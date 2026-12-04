@@ -1654,9 +1654,9 @@ def _section_rules(subsegments: list[dict]) -> str:
     names = "; ".join(f'"{s["name"]}"' for s in subsegments)
     sub_lines = (
         "".join(f'- "subsegment:{s["name"]}": a finding about that sub-segment itself, not the market at large: a statistic on its '
-                f'adoption, usage, volume, spending or production (from a government body, regulator, industry association, research '
-                f'institution or official statistics, or reported by news) or a concrete event that shows why it leads or grows (a '
-                f'launch, contract, rollout, investment); write the tag with the name exactly as given.\n'
+                f'adoption, usage, volume, spending or production (from an official body, association or research institution, '
+                f'or reported by news) or a concrete event showing why it leads or grows (a launch, contract, rollout, '
+                f'investment). Write the tag with the name exactly as given.\n'
                 for s in subsegments).rstrip("\n")
         if subsegments else '- (the report names no sub-segment: there is no "subsegment" tag)')
     text = prompts.SELECT_SECTION_RULES.format(
