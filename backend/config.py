@@ -18,6 +18,8 @@ LLM_BASE_URL = "https://api.deepseek.com"
 LLM_API_KEY = os.getenv("DEEPSEEK_API_KEY", "")
 LLM_MODEL = "deepseek-chat"
 LLM_TIMEOUT_S = float(os.getenv("LLM_TIMEOUT_S", "180"))
+# Reasoning effort for the main draft call ("write", "refill_*" and the topic chain's "write_topics"). DeepSeek treats effort and thinking as one switch: any value turns thinking on and makes temperature ineffective. Default "high" (2026-12-02, on request); set the env var to "" to turn thinking off.
+WRITE_REASONING_EFFORT = os.getenv("WRITE_REASONING_EFFORT", "high").strip().lower()
 
 # Evidence search. Bing News RSS + curated publisher RSS (feeds.py) are the primary sources. DDGS is the
 # fallback: "fallback" runs it only when the primary stage keeps fewer than SEARCH_PRIMARY_MIN_HITS articles

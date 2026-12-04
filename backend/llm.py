@@ -208,8 +208,9 @@ def _status_retryable(e: APIStatusError) -> bool:
 def chat_json(
     system: str, user: str, *, temperature: float = 0.3, retries: int = 2,
     call_name: str = "call", logger: logging.Logger = _null_logger, max_tokens: int | None = None,
+    reasoning_effort: str = "", timeout_s: float | None = None,
 ) -> dict:
-    logger.info(f"--- LLM call: {call_name} (model={LLM_MODEL}, temperature={temperature}) ---")
+    logger.info(f"--- LLM call: {call_name} (model={LLM_MODEL}, temperature={temperature}, reasoning_effort={reasoning_effort or 'off'}) ---")
     logger.info(f"[{call_name}] SYSTEM PROMPT:\n{system}")
     logger.info(f"[{call_name}] USER PROMPT:\n{user}")
 
@@ -218,19 +219,21 @@ def chat_json(
     for attempt in range(retries + 1):
         t0 = time.time()
         try:
-            resp = _client.chat.completions.create(
+            client = _client.with_options(timeout=timeout_s) if timeout_s else _client
+            resp = client.chat.completions.create(
                 model=LLM_MODEL,
                 messages=messages,
                 temperature=temperature,
                 response_format={"type": "json_object"},
                 **({"max_tokens": max_tokens} if max_tokens else {}),
+                **({"reasoning_effort": reasoning_effort} if reasoning_effort else {}),
             )
         except APITimeoutError as e:
             # A stalled connection is a transport problem, not a bad answer: ask again (the same request) before giving up.
-            logger.error(f"[{call_name}] request to {LLM_BASE_URL} timed out after {LLM_TIMEOUT_S}s (attempt {attempt + 1}): {e}")
+            logger.error(f"[{call_name}] request to {LLM_BASE_URL} timed out after {timeout_s or LLM_TIMEOUT_S}s (attempt {attempt + 1}): {e}")
             if attempt < retries:
                 continue
-            raise LLMError(f"'{call_name}' call to the model timed out after {LLM_TIMEOUT_S}s, {attempt + 1} times") from e
+            raise LLMError(f"'{call_name}' call to the model timed out after {timeout_s or LLM_TIMEOUT_S}s, {attempt + 1} times") from e
         except APIStatusError as e:
             logger.error(f"[{call_name}] model server returned HTTP {e.status_code} (attempt {attempt + 1}): {e}", exc_info=True)
             if attempt < retries and _status_retryable(e):
@@ -260,13 +263,14 @@ def chat_json(
         prompt_tokens = getattr(usage, "prompt_tokens", 0) or 0
         completion_tokens = getattr(usage, "completion_tokens", 0) or 0
         cached_tokens = getattr(getattr(usage, "prompt_tokens_details", None), "cached_tokens", None) or 0
+        reasoning_tokens = getattr(getattr(usage, "completion_tokens_details", None), "reasoning_tokens", None) or 0
         actual_model = resp.model or LLM_MODEL  # log what was ACTUALLY billed, not the alias requested —
         # deepseek-chat silently routes to a different real model; pricing must key off that, not the alias.
         cost = _call_cost(actual_model, prompt_tokens, completion_tokens, cached_tokens)
         _run_cost_for(logger).add(call_name, actual_model, prompt_tokens, completion_tokens, cached_tokens, cost)
         logger.info(
             f"[{call_name}] attempt {attempt + 1}: {elapsed:.1f}s, model={actual_model}, "
-            f"tokens prompt={prompt_tokens} (cached={cached_tokens}) completion={completion_tokens}, "
+            f"tokens prompt={prompt_tokens} (cached={cached_tokens}) completion={completion_tokens}, reasoning_tokens={reasoning_tokens}, "
             + (f"cost=${cost:.6f}" if cost is not None else "cost=unpriced (model not in _PRICING_PER_1M_USD)")
         )
         logger.info(f"[{call_name}] RAW RESPONSE:\n{content}")
