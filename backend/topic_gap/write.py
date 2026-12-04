@@ -1,0 +1,366 @@
+"""Topic-mode writer: one call writes the whole post (title, opening, market snapshot, one section per picked topic, key players, conclusion, FAQ) from CMI report facts and per-topic evidence."""
+from __future__ import annotations
+
+import logging
+import re
+from datetime import date
+
+import clients
+import config
+import llm
+import market_names
+import prompt_rules
+import prompts
+import writer
+
+WRITE_TOPIC_SYSTEM = (
+    "You write market research blog posts for Coherent Market Insights (CMI). You use only the facts the prompt hands you. "
+    "You return JSON only, in exactly the shape the prompt gives."
+)
+
+_KEYWORDS = """KEYWORDS
+1. The market name is the primary keyword. It appears in the lead-in and once in every topic section, at most once per paragraph. The title is the one exception: it carries the market's name without the word Market (see the title rule).
+2. Each topic's main searched phrase appears once, naturally, in that topic's own section.
+3. The market's synonyms may replace the market name elsewhere."""
+
+
+def _title_rule(bare: str, full_name: str) -> str:
+    return (f'50-65 characters, never over 70, no figure and no year. It names the market as "{bare}" and starts with or very near '
+            "that name. It is built from the picked topics: it leads with the subject of TOPIC 1 in the words of its main searched "
+            "phrase, and adds the subject of one more picked topic only when both fit in the length. It names what the post answers, "
+            f'never a general phrase that could title any post about the market. Never write "{full_name}" or the word Market after '
+            "the name: the title is this post's own title about its topics, and it must not repeat or resemble the title of the market "
+            "report.")
+
+
+def _fact_line(item: dict) -> str:
+    line = writer._fact_text(item)
+    return line.replace(" [REQUIRED: state this figure in the section]", "")
+
+
+def _fact_block(items: list[dict]) -> str:
+    return "\n".join(_fact_line(i) for i in items) or "- (none)"
+
+
+def _opening(inp, sponsor, report) -> tuple[str, str, str, str]:
+    """Opening shape, intro output template, client/sponsor block and own-word limit, chosen as writer.build_write_prompt chooses them."""
+    mode = writer.sponsor_mode(sponsor.text)
+    linked = getattr(inp, "link_report", True)
+    lead = "the lead-in paragraph with the report link" if linked else "the lead-in paragraph that names the market"
+    client_list = list(getattr(inp, "clients", None) or []) if config.CLIENT_REWRITE else []
+    own = 150
+    if client_list:
+        shape = ("a lead-in paragraph that sets the scene with the subject; then one paragraph that carries every client link "
+                 "(see THE CLIENT LINKS); then, only if there is room, one short closing paragraph that leads towards the market.")
+        tmpl = (f'["<{lead}>", "<the paragraph that carries the [[CLIENT_LINK:...]] link(s), without naming any client>", '
+                '"<an optional short closing paragraph>"]')
+        block = clients.client_block(client_list)
+        limit = (f"at most {own} words of your own lead-in and closing, plus the paragraph that carries the client links, "
+                 f"of about {clients.paragraph_words(client_list)} words")
+    else:
+        if mode == "phrase":
+            shape = ("a lead-in paragraph that sets the scene with the subject; then a second paragraph of your own in which the "
+                     "placeholder sits INSIDE one of your sentences, with your own words before and after it (the retained text is a "
+                     "short linked phrase, not a paragraph, so it never stands alone on a line).")
+            tmpl = f'["<{lead}>", "<a paragraph of your own that embeds {prompts.SPONSOR_TOKEN} inside one of its sentences>"]'
+        else:
+            shape = ("a lead-in paragraph that sets the scene with the subject; then the retained paragraph's slot; "
+                     "then, only if there is room, one short closing paragraph.")
+            tmpl = f'["<{lead}>", "{prompts.SPONSOR_TOKEN}", "<an optional short closing paragraph>"]'
+        block = (
+            "- The retained paragraph is written by someone else and is placed by code. Never write its words or a paraphrase of them. "
+            "Read it, so that your lead-in prepares the reader for whatever it takes for granted (a term, a comparison, something it "
+            f'refers back to). Its words are: "{sponsor.text}"\n- {writer._sponsor_rule(mode, sponsor.text)}')
+        limit = f"at most {own} words of your own, plus the retained text"
+    return shape, tmpl, block, limit
+
+
+def build_prompt(market_name, report, inp, topics, sponsor, today=None) -> str:
+    linked = getattr(inp, "link_report", True)
+    full_name = " ".join(str(market_name or report.name).split())
+    bare = market_names.bare_name(full_name)
+    shape, intro_tmpl, client_block, limit = _opening(inp, sponsor, report)
+    if linked:
+        link_rule = (f"Write it in the lead-in paragraph, inside the first {writer.LINK_WORDS} words of the post (in the first two "
+                     f"sentences), exactly once as the link [[CMI_LINK:{report.name}]]. This is the market's first appearance in the post.")
+    else:
+        link_rule = (f"Write the market name in plain text in the lead-in paragraph, inside the first {writer.LINK_WORDS} words of the post "
+                     "(in the first two sentences). The opening carries no link. No report is cited anywhere in the post: never write "
+                     "'CMI's report', 'the report', 'the research' or 'according to a report' (state each fact plainly, as the market's "
+                     "own fact), and name no research firm.")
+    items = list(inp.items.values())
+    report_facts = [i for i in items if "report_context" in (i.get("sections") or ())]
+    kp_facts = [i for i in items if i.get("topic") == "kp"]
+    has_snapshot = bool(report_facts)
+    layout_snapshot = (
+        "3. snapshot: {\"heading\", \"paragraphs\", \"facts\"}, 100-130 words: the market's size, forecast and growth, from the CMI report facts only, credited to CMI."
+        if has_snapshot else
+        "3. snapshot: null. There is no CMI report for this post, so it has no snapshot block and states no market size, forecast or growth figure.")
+    shape_snapshot = ('  "snapshot": {"heading": "<heading>", "paragraphs": ["<paragraph>", "..."], "facts": ["<fact ids>"]},'
+                      if has_snapshot else '  "snapshot": null,')
+    facts_snapshot = (f"CMI report facts (the snapshot's facts, and optional context for every block):\n{_fact_block(report_facts)}"
+                      if has_snapshot else "CMI report facts: none (no CMI report is used for this post).")
+    mode = writer.sponsor_mode(sponsor.text)
+
+    topic_blocks = []
+    for n, t in enumerate(topics, 1):
+        phrases = [str(p) for p in (t.get("phrases") or [])]
+        own = [i for i in items if i.get("topic") == t["id"]]
+        topic_blocks.append(
+            f"TOPIC {n}\n"
+            f"id: {t['id']}\n"
+            f"topic: {t.get('topic', '')}\n"
+            f"analyst question: {t.get('analyst_question', '')}\n"
+            f"main searched phrase: {phrases[0] if phrases else ''}\n"
+            f"other searched phrases (context): {'; '.join(phrases[1:5]) or '(none)'}\n"
+            f"Facts for this topic:\n{_fact_block(own)}")
+    ids = [t["id"] for t in topics]
+    tmpl_topics = ",\n    ".join(
+        f'{{"id": "{i}", "heading": "<heading>", "paragraphs": ["<paragraph>", "..."], "facts": ["<fact ids>"]}}' for i in ids)
+
+    rules = prompt_rules.render(skip=("primary", "keyword_topic", "keyword_slot", "keyword_scope", "length"))
+    return f"""Today's date is {today or date.today().isoformat()}.
+
+TASK
+Write a market research blog post for CMI (Coherent Market Insights) about the market "{report.name}". The post is built around the picked topics below. Each topic is a question that buyers of market research search for and that CMI's report and rival reports barely answer, so the post must answer each one with the evidence given.
+
+LAYOUT (in this order), returned as JSON
+1. title: {_title_rule(bare, full_name)} title_basis: the ids of 1-2 facts the title rests on, taken from the topics the title names.
+2. intro: the opening paragraphs. Shape: {shape} The opening states no market figure. Length: {limit}.
+   The market name: {link_rule}
+   Retained text and client rules:
+{client_block}
+3. {layout_snapshot}
+4. topics: one object per picked topic, in the given order: {{"id", "heading", "paragraphs", "facts"}}, 220-300 words each. The heading answers the reader's search: for two or three of all the topic headings use a question as people search it; the others a short topic phrase. Write it from the market's side, never as a buyer's guide: open with a direct answer to the analyst question in the first two sentences, then support it with that topic's evidence facts (figures, dates, organisations' actions), tying each fact to what it shows about demand, spending, growth or competition in this market rather than only describing it, then say what it means for the providers, buyers or investors in the market. Never explain how the service works and never advise a single buyer. Use only that topic's facts plus the CMI report facts.
+5. key_players: {{"heading", "paragraphs", "facts"}}, 120-160 words: two or three leading companies in prose (no bullet list), from the key-player facts and the report facts.
+6. conclusion: {{"heading", "paragraphs"}}, 80-120 words, no digits, restates no figure, its last sentence is a CMI analyst view.
+7. faq_questions: one question per picked topic, in the topic order. Each asks what a reader of market research wants to know about that topic in this market: the demand or spending it creates and how fast that is changing, who buys and why, which companies lead or compete, how prices are moving, what regulation or technology is changing, or the outlook. Never how something works, how to do something, or what one buyer or provider does or should do. Word it the way people type a question into Google: plain words, no jargon or acronyms the public would not use, 6 to 14 words, naming the topic's subject, ending with a question mark. No two questions ask the same thing, none repeats a topic heading word for word, and the post you write must answer each one with its facts. Write the questions only, no answers.
+"facts" lists the ids of the facts each block used. Total body: 1300-1700 words.
+
+OUTPUT SHAPE
+{{
+  "title": "<title>",
+  "title_basis": ["<fact ids>"],
+  "intro": {intro_tmpl},
+{shape_snapshot}
+  "topics": [
+    {tmpl_topics}
+  ],
+  "key_players": {{"heading": "<heading>", "paragraphs": ["<paragraph>", "..."], "facts": ["<fact ids>"]}},
+  "conclusion": {{"heading": "<heading>", "paragraphs": ["<paragraph>", "..."]}},
+  "faq_questions": ["<question>", "..."]
+}}
+
+FACTS
+{facts_snapshot}
+
+Key-player facts (key players block):
+{_fact_block(kp_facts)}
+
+TOPICS
+{chr(10).join(chr(10) + b for b in topic_blocks).lstrip()}
+
+{rules}
+{_KEYWORDS}
+"""
+
+
+def _paras(block) -> list[str]:
+    return [p for p in ((block or {}).get("paragraphs") or []) if isinstance(p, str) and p.strip()]
+
+
+TITLE_FIX_SYSTEM = ("You write the title of a market research blog post for Coherent Market Insights (CMI). "
+                    "You return JSON only, in exactly the shape the prompt gives.")
+
+
+def retitle(title: str, basis: list, market_name: str, inp, topics: list[dict], logger) -> tuple[str, list]:
+    """One title-only call when the post's title fails the hard title checks; the new title is kept only when it has fewer hard problems."""
+    from topic_gap import checks as topic_checks
+    known = set(inp.items.keys())
+    hard, _ = topic_checks.title_problems(title, market_name, basis, known)
+    if not hard:
+        return title, basis
+    full_name = " ".join(str(market_name).split())
+    bare = market_names.bare_name(full_name)
+    items = list(inp.items.values())
+    blocks = []
+    for n, t in enumerate(topics, 1):
+        phrases = [str(p) for p in (t.get("phrases") or [])]
+        own = [i for i in items if i.get("topic") == t["id"]]
+        blocks.append(f"TOPIC {n}\ntopic: {t.get('topic', '')}\nmain searched phrase: {phrases[0] if phrases else ''}\n"
+                      f"Facts for this topic:\n{_fact_block(own)}")
+    prompt = (f"The market: {full_name}\n\nThe post's current title fails these checks:\n- " + "\n- ".join(hard) +
+              f"\nCurrent title: {title}\n\nWrite a new title. The title: {_title_rule(bare, full_name)}\n"
+              "title_basis: the ids of 1-2 facts the title rests on, taken from the topics the title names.\n\n"
+              "PICKED TOPICS\n" + "\n\n".join(blocks) +
+              '\n\nOUTPUT SHAPE\n{"title": "<title>", "title_basis": ["<fact ids>"]}')
+    try:
+        out = llm.chat_json(TITLE_FIX_SYSTEM, prompt, temperature=0.3, call_name="retitle_topics", logger=logger, max_tokens=2000)
+    except Exception as e:
+        logger.warning(f"[retitle] title call failed ({e}); the original title is kept")
+        return title, basis
+    new = writer._plain(str((out or {}).get("title") or ""))
+    nb = (out or {}).get("title_basis") or []
+    nb = [nb] if isinstance(nb, str) else list(nb)
+    new_hard, _ = topic_checks.title_problems(new, market_name, nb, known)
+    if len(new_hard) < len(hard):
+        logger.info(f"[retitle] {title!r} -> {new!r} (was: {'; '.join(hard)})")
+        return new, nb
+    logger.warning(f"[retitle] the new title {new!r} is no better ({'; '.join(new_hard)}); the original is kept")
+    return title, basis
+
+
+def run_write(market_name, report, inp, topics, sponsor, logger) -> dict:
+    prompt = build_prompt(market_name, report, inp, topics, sponsor)
+    written = llm.chat_json(WRITE_TOPIC_SYSTEM, prompt, temperature=0.3, call_name="write_topics", logger=logger,
+                            max_tokens=60000 if config.WRITE_REASONING_EFFORT else 9000,
+                            reasoning_effort=config.WRITE_REASONING_EFFORT)
+    sections: list[dict] = []
+    used: dict[str, list] = {}
+
+    def add(label, heading, sop, paragraphs, facts=None):
+        if not paragraphs:
+            logger.warning(f"[write_topics] the writer left {label} empty; it is skipped")
+            return
+        sections.append({"heading": str(heading or "").strip(), "sop": sop, "paragraphs": paragraphs})
+        if facts is not None:
+            used[label] = list(facts or [])
+
+    intro = written.get("intro") or []
+    intro = [intro] if isinstance(intro, str) else [p for p in intro if isinstance(p, str) and p.strip()]
+    add("intro", "", [], intro)
+    snap = written.get("snapshot") or {}
+    add("snapshot", snap.get("heading"), ["report_context"], _paras(snap), snap.get("facts"))
+    by_id = {str(b.get("id")): b for b in (written.get("topics") or []) if isinstance(b, dict)}
+    for t in topics:
+        b = by_id.get(str(t["id"])) or {}
+        add(str(t["id"]), b.get("heading"), ["topic", t["id"]], _paras(b), b.get("facts"))
+    kp = written.get("key_players") or {}
+    add("key_players", kp.get("heading"), ["key_players"], _paras(kp), kp.get("facts"))
+    con = written.get("conclusion") or {}
+    add("conclusion", con.get("heading"), ["conclusion"], _paras(con))
+
+    sections = writer.strip_meta_sentences(sections, logger)
+    sections = writer.strip_reported_tells(sections, logger)
+    sections = writer.strip_outside_sources(sections, inp, logger)
+    client_list = list(getattr(inp, "clients", None) or []) if config.CLIENT_REWRITE else []
+    if client_list:
+        sections = clients.normalize_tokens(sections, client_list, logger)
+        allowed_text = clients.original_text(client_list)
+    else:
+        sections = writer.repair_sponsor_placement(sections, logger, sponsor.text)
+        allowed_text = sponsor.text
+    sections = writer.strip_untraced_figures(sections, inp, allowed_text, logger)
+    sections = writer.strip_repeat_figures(sections, inp, logger)
+    sections = writer.strip_reader_filler(sections, logger)
+    sections = writer.fix_pointing_determiners(sections, logger)
+    sections = writer.join_bare_pointers(sections, logger)
+    if not client_list and writer._sponsor_location_problem(sections):
+        logger.warning("[write_topics] inserting the sponsor placeholder as intro paragraph 2 so the paid link is not lost")
+        sections = writer._force_sponsor_placeholder(sections)
+
+    raw_q = written.get("faq_questions") or []
+    kept: list[str] = []
+    seen: set[str] = set()
+    for q in raw_q if isinstance(raw_q, list) else []:
+        if not isinstance(q, str) or not q.strip():
+            continue
+        q = " ".join(q.split())
+        if not q.endswith("?"):
+            q += "?"
+        if q.lower() in seen:
+            continue
+        seen.add(q.lower())
+        kept.append(q)
+    faq = [{"question": q, "answer": "", "id": f"F{i}", "intent": "topic"} for i, q in enumerate(kept, 1)]
+    basis = written.get("title_basis") or []
+    basis = [basis] if isinstance(basis, str) else list(basis)
+    title, basis = retitle(writer._plain(str(written.get("title") or "")), basis,
+                           getattr(inp, "market_name", "") or report.name, inp, topics, logger)
+    return {"raw": written, "title": title, "title_basis": basis,
+            "sections": sections, "faq": faq, "facts_used": used}
+
+
+FAQ_ANSWER_SYSTEM = ("You are an editor at Coherent Market Insights (CMI) answering reader questions about one market blog post. "
+                     "You answer only from the post's own text. You return JSON only.")
+
+
+def answer_faq(market_name: str, sections: list[dict], faq: list[dict], logger) -> list[dict]:
+    """Answer the FAQ questions from the finished post text alone; a question the post does not answer is dropped."""
+    if not faq:
+        return []
+    import faqs
+
+    def clean(p: str) -> str:
+        return clients.plain(str(p).replace(prompts.SPONSOR_TOKEN, " "))
+
+    parts, all_paras = [], []
+    for sec in sections:
+        if (sec.get("heading") or "").strip():
+            parts.append(f"## {sec['heading'].strip()}")
+        for p in sec.get("paragraphs") or []:
+            c = clean(p)
+            parts.append(c)
+            all_paras.append(c)
+    post_text = "\n\n".join(parts)
+    draft_text = " ".join(all_paras)
+    numbered = "\n".join(f"{n}. {q['question']}" for n, q in enumerate(faq, 1))
+    lang = prompt_rules.render(groups=("LANGUAGE",), only=("voice", "grammar", "continuity", "active", "filler", "sentences"))
+    prompt = f"""TASK
+Answer each question below using only the blog post given.
+
+INPUT
+THE MARKET: {market_name}
+
+THE POST:
+{post_text}
+
+QUESTIONS:
+{numbered}
+
+RULES
+1. Answer in the first words, in one or two sentences, 40 to 60 words in all.
+2. Use only what the post says: no figure, year, company or claim the post does not state.
+3. Write in your own words: never reuse a run of eight or more words from the post; figures and names are copied exactly.
+4. The first sentence names its subject in full (the market or the topic) and never opens with "This", "That", "It", "Its" or "These".
+5. Name no research firm or outside source and never write "according to".
+6. If the post does not answer a question, leave its answer empty.
+
+{lang}
+
+OUTPUT
+{{"faq": [{{"question": "<the question, word for word as given>", "answer": "<answer>"}}]}}
+"""
+    try:
+        data = llm.chat_json(FAQ_ANSWER_SYSTEM, prompt, temperature=0.3, call_name="faq_answers", logger=logger, max_tokens=4000)
+    except llm.LLMError:
+        logger.warning("[faq] the answer call failed; the FAQ is left out", exc_info=True)
+        return []
+    items = [e for e in (data.get("faq") or []) if isinstance(e, dict)] if isinstance(data, dict) else []
+    by_text = {" ".join(str(e.get("question") or "").split()): e for e in items}
+
+    def wrap(fn, answer):
+        res = fn([{"sop": [], "paragraphs": [answer]}], logging.getLogger("faq"))
+        return res[0]["paragraphs"][0] if res else answer
+
+    out = []
+    for pos, item in enumerate(faq):
+        e = by_text.get(" ".join(item["question"].split()))
+        if e is None and pos < len(items):
+            e = items[pos]
+        answer = writer._plain(str((e or {}).get("answer") or "")).strip()
+        if answer:
+            answer = faqs.strip_unsupported({"id": item["id"], "question": item["question"]}, [], writer._plain(answer), draft_text, logger)
+        if answer:
+            answer = wrap(writer.fix_pointing_determiners, answer)
+            answer = wrap(writer.join_bare_pointers, answer)
+            answer = wrap(writer.strip_reader_filler, answer)
+            res = writer.strip_meta_sentences([{"sop": [], "paragraphs": [answer]}], logging.getLogger("faq"))
+            answer = res[0]["paragraphs"][0] if res else ""
+            answer = faqs._trim_answer(answer, logger, drop_dated=False)
+        if not answer:
+            logger.info(f"[faq] {item['id']}: the post does not answer {item['question']!r}; dropped")
+            continue
+        out.append({"question": item["question"], "answer": answer, "id": item["id"], "intent": item.get("intent", "topic")})
+    logger.info(f"[faq] {len(out)} of {len(faq)} questions answered from the post")
+    return out

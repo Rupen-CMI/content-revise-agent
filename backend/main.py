@@ -93,6 +93,7 @@ import sopcheck
 import telemetry
 import variance
 import writer
+from topic_gap import engine as topic_engine, evidence as topic_evidence, write as topic_write, finalize as topic_finalize
 from docx_io import OUTPUT_DIR, Link, Paragraph, SourceArticle, read_docx
 from llm import LLMError
 from pipeline import PipelineError
@@ -341,6 +342,9 @@ class RunState:
     plan: dict | None = None                # planning.run_plan (validated + repaired), Step 4
     plan_inputs: planning.PlanInputs | None = None   # the planner's world, built at the end of Step 3
     report_mode: str = "cmi"                # "cmi", "external" or "mixed": which reports the fact sheet was read from
+    # topic chain state: "result" (engine output), "pick" (topic ids), "picked" (topic dicts), "hits" ({topic id: [SearchHit]}),
+    # "items" (evidence items), "title_basis", "facts_used"
+    topic_state: dict = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)   # shown to the editor at the top of Step 2
     client_notes: list[str] = field(default_factory=list)   # what Step 1 left out or merged when it grouped the clients
     clients: list = field(default_factory=list)         # clients.Client: who the paid backlinks belong to (Step 1) and what each offers (Step 2)
@@ -692,6 +696,13 @@ def _article_dict(article: SourceArticle) -> dict:
 
 def _candidate_dict(c: reports.CatalogEntry) -> dict:
     return {"news_id": c.news_id, "keyword": c.keyword, "url": c.url, "tier": c.tier}
+
+
+def _exact_cmi(orient: dict) -> reports.CatalogEntry | None:
+    """The CMI catalog report that names the article's own market exactly, else None (near matches are never offered)."""
+    own = external_reports.own_market(orient)
+    hits = reports.find_named(own) if own else []
+    return hits[0] if hits else None
 
 
 def _hit_dict(h: search.SearchHit) -> dict:
@@ -1159,6 +1170,8 @@ def step1(req: Step1Request) -> dict:
         "candidates": [_candidate_dict(c) for c in candidates],
         "own_market": external_reports.own_market(orient),
         "warnings": [own_note] if own_note else [],
+        "chain_mode": config.CHAIN_MODE,
+        "cmi_match": _candidate_dict(m) if (m := _exact_cmi(orient)) else None,
     }
 
 
@@ -1355,6 +1368,174 @@ def _search_segment_terms(run: RunState, report: reports.Report, fs: dict) -> li
     if any(g.get("edited_by_editor") for g in fs.get("segments") or []) or any(r["kind"] == "segments" for r in fs.get("editor_removed") or []):
         return [i for g in fs.get("segments") or [] for i in g["items"]]
     return list(report.segment_terms)
+
+
+def _topic_mode() -> bool:
+    return config.CHAIN_MODE == "topics"
+
+
+def _jsonable(o):
+    """Copy of o with every set turned into a sorted list (the evidence items' "sections" set), so it serialises."""
+    if isinstance(o, (set, frozenset)):
+        return sorted(_jsonable(x) for x in o)
+    if isinstance(o, dict):
+        return {k: _jsonable(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_jsonable(x) for x in o]
+    return o
+
+
+def _ensure_topics(run: RunState, refresh: bool = False, rival_mode: str | None = None) -> dict:
+    """The topic chain's engine output for this run, computed once (or again on refresh)."""
+    if run.report is None or run.fact_sheet is None or not run.fact_sheet_confirmed:
+        raise HTTPException(400, "Choose first: proceed with the CMI report or without it.")
+    if refresh or not run.topic_state.get("result"):
+        market = run.picked_markets[0] if run.picked_markets else run.report.name
+        context = run.article.title + "\n" + run.article.body[:1500]
+        cmi_report = run.report if run.report_mode != "external" else None
+        try:
+            result = topic_engine.run_topics(market, context, cmi_report, run.logger, refresh=refresh, rival_mode=rival_mode)
+        except (PipelineError, LLMError, LiveFetchError) as e:
+            raise _pipeline_failure(run.logger, "Topics step", e)
+        run.topic_state["result"] = result
+        run.topic_state["pick"] = list(result["pick"])
+        _reset_topic_downstream(run)
+        run.topic_state["confirmed"] = False
+    return run.topic_state["result"]
+
+
+def _reset_topic_downstream(run: RunState) -> None:
+    run.hits = None
+    run.selection = None
+    run.evidence = None
+    run.plan_inputs = None
+    run.title = ""
+    run.sections = []
+    run.faq = []
+    run.evidence_citations = []
+    run.canvas = {}
+    for k in ("picked", "hits", "items", "title_basis", "facts_used"):
+        run.topic_state.pop(k, None)
+
+
+def _topics_payload(run: RunState) -> dict:
+    result = run.topic_state.get("result")
+    if result:
+        engines = {p["phrase"]: list(p.get("engines") or []) for p in result.get("phrases") or []
+                   if isinstance(p, dict) and p.get("phrase")}
+
+        def _with_engines(items):
+            out = []
+            for t in items or []:
+                if isinstance(t, dict) and "phrase_engines" not in t:
+                    t = {**t, "phrase_engines": {ph: engines.get(ph, []) for ph in (t.get("phrases") or [])
+                                                 if isinstance(ph, str)}}
+                out.append(t)
+            return out
+
+        topics = _with_engines(result.get("topics"))
+        screened = _with_engines(result.get("screened_out"))
+        phrases = sorted(result.get("phrases") or [], key=lambda p: p.get("score") or 0, reverse=True)[:300]
+        result = _jsonable({**result, "phrases": phrases, "topics": topics, "screened_out": screened})
+    hits = run.topic_state.get("hits") or {}
+    return {"chain_mode": config.CHAIN_MODE, "result": result or None, "pick": run.topic_state.get("pick", []),
+            "evidence_counts": {tid: len(h) for tid, h in hits.items()},
+            "confirmed": bool(run.topic_state.get("picked")) or bool(run.topic_state.get("confirmed"))}
+
+
+def _step2_topics(run: RunState) -> dict:
+    run.logger.info("EVIDENCE STEP (topic chain)")
+    result = _ensure_topics(run)
+    pick = run.topic_state.get("pick") or topic_engine.default_pick(result["topics"])
+    by_id = {t["id"]: t for t in result["topics"]}
+    picked = [by_id[i] for i in pick if i in by_id]
+    core = result["core"]
+    timer = run.step2_timer = StageTimer(run.logger, "Evidence")
+    warnings: list[str] = list(run.client_notes) + list(run.report_warnings)
+    try:
+        if run.clients and config.CLIENT_REWRITE:
+            with timer.stage("Client check"):
+                clients_mod.run_briefs(run.clients, run.report.name, run.logger)
+            for c in run.clients:
+                warnings += [f"{c.host}: {n}" for n in clients_mod.brief_notes(c)]
+        with timer.stage("Topic web search"):
+            hits_by = topic_evidence.collect(picked, run.fact_sheet, core, run.logger)
+    except (PipelineError, LLMError, LiveFetchError) as e:
+        raise _pipeline_failure(run.logger, "Evidence step", e)
+    run.topic_state["picked"] = picked
+    run.topic_state["hits"] = hits_by
+    run.topic_state.pop("items", None)
+    seen: set[str] = set()
+    flat = []
+    for hs in hits_by.values():
+        for h in hs:
+            if h.url not in seen:
+                seen.add(h.url)
+                flat.append(h)
+    run.hits = flat
+    run.demand = {"questions": []}
+    run.publisher = {"points": []}
+    for t in picked:
+        n = len(hits_by.get(t["id"]) or [])
+        if n < 2:
+            warnings.append(f"Only {n} search hit(s) found for the topic \"{t.get('topic') or t['id']}\".")
+    run.warnings = warnings
+    run.timings = timer.summary()
+    return {"chain_mode": "topics", "report": _report_dict(run.report), "hits": [_hit_dict(h) for h in run.hits],
+            "fact_sheet": run.fact_sheet, "topics": _topics_payload(run), "timings": run.timings, "warnings": run.warnings,
+            "clients": _client_dicts(run), "demand": run.demand, "publisher": run.publisher,
+            "report_mode": run.report_mode}
+
+
+def _step3_topics(run: RunState) -> dict:
+    if not run.topic_state.get("picked"):
+        raise HTTPException(400, "run the evidence step first")
+    run.logger.info("STEP 3 (topic chain)")
+    try:
+        all_topics = topic_evidence._topics_with_players(run.topic_state["picked"], run.fact_sheet, run.topic_state["result"]["core"])
+        items = topic_evidence.select(all_topics, run.topic_state["hits"], run.report.name, run.logger)
+        run.plan_inputs = topic_evidence.build_inputs(
+            run.report.name, run.fact_sheet, items, clients=run.clients if config.CLIENT_REWRITE else [])
+    except (PipelineError, LLMError, LookupError) as e:
+        raise _pipeline_failure(run.logger, "Step 3", e)
+    run.topic_state["items"] = items
+    run.selection = {"mode": "topics", "evidence": [
+        {"id": i["id"], "text": i["text"], "source": i["source"], "url": i["url"], "date": i["date"], "topic": i["topic"]}
+        for i in items]}
+    run.evidence = "\n".join(f"[{i['id']}] ({i['topic']}) {i['text']} — {i['source']} {i['url']}" for i in items)
+    counts: dict[str, int] = {}
+    for i in items:
+        counts[i["topic"]] = counts.get(i["topic"], 0) + 1
+    return {"chain_mode": "topics", "selection": run.selection, "evidence": run.evidence,
+            "items_by_topic": counts, "warnings": run.warnings}
+
+
+def _step4_topics(run: RunState) -> dict:
+    st = run.topic_state
+    if not st.get("picked") or st.get("items") is None or run.plan_inputs is None:
+        raise HTTPException(400, "Run the evidence and facts steps for the picked topics first.")
+    try:
+        w = topic_write.run_write(
+            run.report.name, run.report, run.plan_inputs, st["picked"], run.sponsor, run.logger)
+    except (PipelineError, LLMError) as e:
+        raise _pipeline_failure(run.logger, "Step 4", e)
+    title, sections, faq = w["title"], w["sections"], w["faq"]
+    st["faq_questions"] = [dict(q) for q in faq]
+    variety = spelling.detect(" ".join(p.text for p in run.article.paragraphs))
+    inp = run.plan_inputs
+    keep = spelling.keep_words(inp.market_name, *inp.terms, *(lt.get("keyword", "") for lt in inp.longtails),
+                               *(k for k, _ in inp.secondary_pool))
+    sections, faq = spelling.apply(sections, faq, variety, keep)
+    run.logger.info(f"[spelling] body and FAQ set to {variety} spelling (the guest article's own)")
+    run.title, run.sections, run.faq = title, sections, faq
+    st["title_basis"] = w["title_basis"]
+    st["facts_used"] = w["facts_used"]
+    run.evidence_citations = []
+    run.plan = None
+    run.canvas = {}
+    run.logger.info(f"STEP 4 DONE (topic chain) — draft {title!r} ({len(sections)} sections, {len(faq)} FAQ entries)")
+    return {"title": title, "sections": _display_sections(sections, run.sponsor, run.report.url), "faq": faq,
+            "clients": _client_dicts(run)}
 
 
 def _step2_v2(run: RunState) -> dict:
@@ -1710,6 +1891,103 @@ def step2_progress(run_token: str | None = None) -> dict:
     return run.step2_timer.progress() if run.step2_timer else {"active": [], "done": []}
 
 
+class TopicsRequest(BaseModel):
+    run_token: str | None = None
+    refresh: bool = False
+    rival_mode: str | None = None
+
+
+class TopicChoiceRequest(BaseModel):
+    run_token: str | None = None
+    topic_ids: list[str]
+
+
+@app.post("/topics")
+def topics(req: TopicsRequest) -> dict:
+    run = _get_run(req.run_token)
+    _ensure_topics(run, refresh=req.refresh, rival_mode=req.rival_mode)
+    _persist_run(req.run_token, run)
+    return _topics_payload(run)
+
+
+class TopicsCmiRequest(BaseModel):
+    """POST /topics/cmi: proceed with one of the suggested CMI reports (`report_id`, else the exact match), or without a
+    CMI report (then `market` names the market to search; empty = the agent's own market name)."""
+    run_token: str | None = None
+    use_cmi: bool
+    report_id: int | None = None
+    market: str = ""
+
+
+@app.post("/topics/cmi")
+@_reports_step("reports")
+def topics_cmi(req: TopicsCmiRequest) -> dict:
+    """Topic chain's report choice. With the CMI report: read the exact-match catalog report into the fact sheet. Without:
+    an empty sheet and a stand-in report for the market, no link and no CMI figures. Either way the sheet counts as
+    confirmed and any earlier topics are dropped."""
+    run = _get_run(req.run_token)
+    if req.use_cmi:
+        if req.report_id is not None:
+            entry = next((c for c in run.candidates if c.news_id == req.report_id), None)
+            exact = _exact_cmi(run.orient)
+            if entry is None and exact is not None and exact.news_id == req.report_id:
+                entry = exact
+            if entry is None:
+                raise HTTPException(400, f"Report {req.report_id} is not one of the suggested CMI reports for this run.")
+        else:
+            entry = _exact_cmi(run.orient)
+            if entry is None:
+                raise HTTPException(400, "Pick one of the suggested CMI reports, or proceed without a CMI report.")
+        timer = run.step2_timer = StageTimer(run.logger, "Reports")
+        try:
+            built = _build_reports(run, [entry], [], timer=timer)
+        except ReportUnusable as e:
+            raise HTTPException(422, str(e))
+        except (PipelineError, LLMError, LiveFetchError) as e:
+            raise _pipeline_failure(run.logger, "CMI report", e)
+        timer.summary()
+        kind, market, run.picked_report_ids = "cmi", entry.keyword, [entry.news_id]
+    else:
+        market = " ".join(str(req.market or "").split()).strip(" .") or external_reports.own_market(run.orient)
+        if not market:
+            raise HTTPException(400, "Enter the market name.")
+        if not re.search(r"\bmarkets?$", market, re.I):
+            market += " Market"
+        fs = facts._empty_fact_sheet()
+        fs.update({"sources": [], "variance": [], "report_mode": "external", "market_name": market})
+        built = {"report": _outside_report(market, fs, {}), "fact_sheet": fs, "report_mode": "external",
+                 "warnings": [], "covers_market": market, "host": ""}
+        kind, run.picked_report_ids = "none", []
+    run.picked_markets, run.picked_urls = [market], []
+    run.report_tabs[kind] = built
+    _activate_report(run, kind)
+    run.fact_sheet_confirmed = True
+    run.topic_state = {}
+    _reset_topic_downstream(run)
+    run.logger.info(f"TOPICS: proceeding {'with the CMI report ' + market if kind == 'cmi' else 'without a CMI report for ' + market}")
+    return {"cmi_decision": kind, "market": market, "report": _report_dict(run.report), "report_mode": run.report_mode}
+
+
+@app.post("/topics/choice")
+def topics_choice(req: TopicChoiceRequest) -> dict:
+    run = _get_run(req.run_token)
+    result = run.topic_state.get("result")
+    if not result:
+        raise HTTPException(400, "Run the topics step first.")
+    valid = {t["id"] for t in result["topics"]}
+    ids = list(dict.fromkeys(req.topic_ids))
+    bad = [i for i in ids if i not in valid]
+    if bad:
+        raise HTTPException(400, f"Not a topic of this run (or screened out): {', '.join(bad)}.")
+    if not 1 <= len(ids) <= 5:
+        raise HTTPException(400, "Pick between 1 and 5 topics.")
+    run.topic_state["pick"] = ids
+    _reset_topic_downstream(run)
+    run.topic_state["confirmed"] = True
+    _persist_run(req.run_token, run)
+    return _topics_payload(run)
+
+
 @app.post("/evidence")
 @app.post("/step2")
 @_reports_step("step2")
@@ -1718,6 +1996,8 @@ def step2(req: Step2Request) -> dict:
     publisher evidence driven by the CONFIRMED fact sheet on the run. Refuses without one, and never re-fetches a report."""
     run = _get_run(req.run_token)
     run.step2_timer = None      # a retry must not show the failed attempt's stages
+    if _topic_mode():
+        return _step2_topics(run)
     if config.CMI_CHAIN_V2:
         if run.report is None or run.fact_sheet is None or not run.fact_sheet_confirmed:
             raise HTTPException(400, "Confirm the fact sheet first — finish the Reports step.")
@@ -1854,6 +2134,8 @@ def step3(req: Step3Request) -> dict:
     run = _get_run(req.run_token)
     if run.report is None or run.hits is None:
         raise HTTPException(400, "No confirmed report/evidence yet — finish Step 2 first.")
+    if _topic_mode():
+        return _step3_topics(run)
     if config.CMI_CHAIN_V2:
         return _step3_v2(run)
     # The subheading questions and report claims were already chosen/extracted in Step 2 (see
@@ -1910,6 +2192,8 @@ def step4(req: Step4Request) -> dict:
     run = _get_run(req.run_token)
     if run.report is None or run.selection is None or run.evidence is None:
         raise HTTPException(400, "No confirmed report/evidence yet — finish Step 3 first.")
+    if _topic_mode():
+        return _step4_topics(run)
     if config.CMI_CHAIN_V2:
         return _step4_chain(run)
     try:
@@ -1958,7 +2242,7 @@ def get_run(run_token: str) -> dict:
         "evidence_sections": {
             "hits": ev_sections.hit_counts(run.hits or []),
             "selected": (ev_sections.counts((run.selection or {}).get("evidence") or [], run.subsegments)
-                         if run.selection else {}),
+                         if run.selection and run.selection.get("mode") != "topics" else {}),
         },
         "questions": run.questions,
         "demand": run.demand,
@@ -1991,6 +2275,11 @@ def get_run(run_token: str) -> dict:
         "cmi_choice": run.cmi_choice,
         "competitor_choice": run.competitor_choice,
         "sources": (run.fact_sheet or {}).get("sources", []),
+        "chain_mode": config.CHAIN_MODE,
+        "cmi_match": _candidate_dict(m) if (m := _exact_cmi(run.orient)) else None,
+        "cmi_decision": run.report_kind if run.fact_sheet_confirmed and run.report_kind in ("cmi", "none") else "",
+        "topics": _topics_payload(run),
+        "topic_items": _jsonable(run.topic_state.get("items") or []),
     }
 
 
@@ -2058,19 +2347,28 @@ def _keyword_view(run: RunState, report: reports.Report, sponsor: Paragraph, tit
 @app.post("/finalize")
 def finalize(req: FinalizeRequest) -> dict:
     run = _get_run(req.run_token)
+    if _topic_mode() and not run.topic_state.get("picked"):
+        raise HTTPException(400, "Write the draft for the picked topics first.")
     if not run.title or not run.sections:
         raise HTTPException(400, "No draft yet — finish Step 4 first.")
     assert run.report is not None and run.selection is not None and run.evidence is not None and run.hits is not None
     try:
-        result = pipeline.run_finalize(
-            run.article, run.sponsor, run.report,
-            run.candidates, run.orient, run.selection, run.hits,
-            run.title, run.sections, run.evidence,
-            run.filename, run.logger,
-            evidence_citations=run.evidence_citations,
-            faq=run.faq, longtails=run.longtails,
-            plan=run.plan, plan_inputs=run.plan_inputs,
-        )
+        if _topic_mode() and run.topic_state.get("picked"):
+            run.faq = topic_write.answer_faq(run.report.name, run.sections,
+                                             [dict(q) for q in run.topic_state.get("faq_questions") or []], run.logger)
+            variety = spelling.detect(" ".join(p.text for p in run.article.paragraphs))
+            _, run.faq = spelling.apply([], run.faq, variety)
+            result = topic_finalize.finalize(run, run.logger)
+        else:
+            result = pipeline.run_finalize(
+                run.article, run.sponsor, run.report,
+                run.candidates, run.orient, run.selection, run.hits,
+                run.title, run.sections, run.evidence,
+                run.filename, run.logger,
+                evidence_citations=run.evidence_citations,
+                faq=run.faq, longtails=run.longtails,
+                plan=run.plan, plan_inputs=run.plan_inputs,
+            )
     except (PipelineError, LLMError) as e:
         _emit_run_completed(run, req.run_token, "error", run.created_at, run.title or run.filename, run.sections)
         llm.run_cost_summary(run.logger)  # also frees the tracker on the error path (see run_cost_totals)
@@ -2212,12 +2510,15 @@ def _canvas_reply(token: str, run: RunState) -> dict:
     """After a change: the checks and the docx again (no LLM), the same payload /finalize returns, the draft saved."""
     assert run.report is not None and run.selection is not None and run.evidence is not None and run.hits is not None
     try:
-        result = pipeline.refresh_final(
-            run.article, run.sponsor, run.report, run.candidates, run.orient, run.selection, run.hits,
-            run.title, run.sections, run.evidence, run.filename, run.logger,
-            evidence_citations=run.evidence_citations, faq=run.faq, longtails=run.longtails,
-            plan=run.plan, plan_inputs=run.plan_inputs,
-        )
+        if _topic_mode() and run.topic_state.get("picked"):
+            result = topic_finalize.finalize(run, run.logger)
+        else:
+            result = pipeline.refresh_final(
+                run.article, run.sponsor, run.report, run.candidates, run.orient, run.selection, run.hits,
+                run.title, run.sections, run.evidence, run.filename, run.logger,
+                evidence_citations=run.evidence_citations, faq=run.faq, longtails=run.longtails,
+                plan=run.plan, plan_inputs=run.plan_inputs,
+            )
     except (PipelineError, LLMError) as e:
         raise _pipeline_failure(run.logger, "canvas re-check", e)
     saved = _persist_run(token, run)

@@ -45,3 +45,13 @@ def market_name_forms(market_name: str) -> list[str]:
         if form not in out:
             out.append(form)
     return out
+
+
+_MARKET_TAIL_RE = re.compile(r"\s+markets?\s*$", re.IGNORECASE)
+
+
+def bare_name(market_name: str) -> str:
+    """The market's name without its trailing word "Market(s)", which blog titles use so they never carry the
+    market report's title; the name itself when nothing else is left."""
+    name = " ".join(str(market_name or "").split())
+    return _MARKET_TAIL_RE.sub("", name) or name

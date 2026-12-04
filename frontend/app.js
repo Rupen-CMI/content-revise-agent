@@ -1,4 +1,4 @@
-import { trimSelection, parseSource, partsToText, linkProblems, wordDiff } from "./canvas_helpers.js";
+﻿import { trimSelection, parseSource, partsToText, linkProblems, wordDiff } from "./canvas_helpers.js";
 
 // ---------------------------------------------------------------- config
 // Default to the page's OWN origin, not a hardcoded hostname: the frontend is served by the same
@@ -171,7 +171,15 @@ async function resumeRunIfAny() {
     // the Evidence step's section layer (the two fixed sub-segments, hits found and facts kept per section)
     run.subsegments = data.subsegments || [];
     run.sectionHits = (data.evidence_sections && data.evidence_sections.hits) || {};
-    run.sectionCounts = (data.evidence_sections && data.evidence_sections.selected) || {};
+    run.chain_mode = data.chain_mode || "sections";
+    run.sectionCounts = run.chain_mode === "topics" ? {} : ((data.evidence_sections && data.evidence_sections.selected) || {});
+    run.cmiMatch = data.cmi_match || null;
+    run.cmiDecision = data.cmi_decision || "";
+    run.cmiPick = (data.picked_report_ids || [])[0] ?? (run.cmiMatch ? run.cmiMatch.news_id : null);
+    run.reportMode = run.reportMode || null;
+    run.topics = data.topics || null;
+    run.topicsConfirmed = false;
+    run.topicsFilter = "recommended";
     if (data.sections && data.sections.length) {
       run.stage = "write_done";
       run.selection = data.selection;
@@ -182,7 +190,10 @@ async function resumeRunIfAny() {
       run.selection = data.selection;
     } else if (data.evidence_done) {
       run.stage = "search_done";
-    } else if (data.report_kind) {
+    } else if (run.chain_mode === "topics" && data.topics && data.topics.result) {
+      run.topicsConfirmed = !!data.topics.confirmed;
+      run.stage = run.topicsConfirmed ? "topics_done" : "topics_ready";
+    } else if (data.report_kind && run.chain_mode !== "topics") {
       run.stage = "reports_ready";
     } else {
       run.stage = "orient_done";
@@ -191,10 +202,13 @@ async function resumeRunIfAny() {
     run.cmiUrl = run.cmiUrl || (data.picked_urls || []).find((u) => isCmiLink(u)) || "";
     state.run = run;
     // a pointer saved before the merge holds an old key ("step1"...): start from the run's own stage instead
-    const stageNav = { orient_done: "reports", reports: "reports", reports_ready: "reports", search_done: "evidence", select_done: "facts", write_done: "write" };
+    const stageNav = { orient_done: run.chain_mode === "topics" ? "topics" : "reports", reports: "reports", reports_ready: "reports", search_done: "evidence", select_done: "facts", write_done: "write", topics_ready: "topics", topics_done: "evidence" };
     state.nav = NAV_ORDER.includes(pointer.nav) ? pointer.nav : (stageNav[run.stage] || "reports");
     // a reload during the evidence search leaves the run at its confirmed Reports step
     if (run.stage === "reports_ready" && ["evidence", "facts", "write", "final"].includes(state.nav)) state.nav = "reports";
+    if (run.chain_mode !== "topics" && state.nav === "topics") state.nav = "reports";
+    if (run.chain_mode === "topics" && state.nav === "reports") state.nav = "topics";
+    if (run.stage === "topics_ready" && ["evidence", "facts", "write", "final"].includes(state.nav)) state.nav = "topics";
 
     document.getElementById("sponsor-section").hidden = false;
     document.getElementById("run-controls").hidden = false;
@@ -666,9 +680,13 @@ async function runStep1() {
     state.run.ownMarket = data.own_market || "";
     state.run.candidates = data.candidates;
     state.run.warnings = data.warnings || [];
+    if (data.chain_mode) state.run.chain_mode = data.chain_mode;
+    state.run.cmiMatch = data.cmi_match || null;
+    state.run.cmiDecision = "";
+    if (state.run.chain_mode === "topics") setNav("topics");
     saveRunPointer();
   } catch (e) {
-    showError("Step 1 (identify market)", e);
+    showError("Market & Reports (identify market)", e);
     state.run = null;
     saveRunPointer();
     setNav("article");   // nothing to show on the Market & Reports screen without a run
@@ -871,7 +889,7 @@ async function runReportsFetch(kind) {
     storeReportSheet(kind, await apiPost("/reports/fetch", reportsFetchBody(kind)));
     run.stage = "reports_ready";
   } catch (e) {
-    showError(`Step 1 (fetch the ${kind === "cmi" ? "CMI" : "competitor"} report)`, e);
+    showError(`Market & Reports (fetch the ${kind === "cmi" ? "CMI" : "competitor"} report)`, e);
     run.stage = hasAnyReportSheet() ? "reports_ready" : "reports";
   }
   run.fetching = null;
@@ -905,7 +923,7 @@ document.getElementById("reports-own-btn").addEventListener("click", async () =>
       run_token: run.token, kind: "competitor", markets: (run.pickedMarkets || []).slice(0, 1), report_urls: [], url_markets: {}, own_sheet: true }));
     run.stage = "reports_ready";
   } catch (e) {
-    showError("Step 1 (build your own fact sheet)", e);
+    showError("Market & Reports (build your own fact sheet)", e);
     run.stage = hasAnyReportSheet() ? "reports_ready" : "reports";
   }
   run.fetching = null;
@@ -931,7 +949,7 @@ document.getElementById("reports-find-btn").addEventListener("click", async () =
     run.foundPick = "";
     run.foundSearched = true;
   } catch (e) {
-    showError("Step 1 (find competitor reports)", e);
+    showError("Market & Reports (find competitor reports)", e);
   }
   run.finding = false;
   saveCompetitorChoice();
@@ -949,6 +967,19 @@ document.getElementById("reports-confirm-btn").addEventListener("click", async (
     document.getElementById("reports-confirm-hint").textContent = "Save or cancel your edits to the fact sheet first.";
     return;
   }
+  if (!run.chain_mode) {
+    try { run.chain_mode = (await fetch(`${API_BASE}/run/${encodeURIComponent(run.token)}`).then((r) => r.json())).chain_mode || "sections"; }
+    catch (e) { run.chain_mode = "sections"; }
+  }
+  if (run.chain_mode === "topics") {
+    try {
+      storeReportSheet(kind, await apiPost("/reports/confirm", { run_token: run.token, kind, fact_sheet_edits: {} }));
+    } catch (e) { showError("Market & Reports (confirm the fact sheet)", e); return; }
+    setNav("topics");
+    saveRunPointer();
+    render();
+    return;
+  }
   await runEvidence(kind);
 });
 
@@ -959,7 +990,9 @@ async function runEvidence(kind) {
   setNav("evidence");
   render();
   try {
-    storeReportSheet(kind, await apiPost("/reports/confirm", { run_token: run.token, kind, fact_sheet_edits: {} }));
+    if (run.chain_mode !== "topics") {
+      storeReportSheet(kind, await apiPost("/reports/confirm", { run_token: run.token, kind, fact_sheet_edits: {} }));
+    }
     const data = await apiPost("/step2", { run_token: run.token });
     run.stage = "search_done";
     run.report = data.report;
@@ -974,10 +1007,17 @@ async function runEvidence(kind) {
     run.subsegments = data.subsegments || [];
     run.sectionHits = data.sections || {};
     run.sectionCounts = {};
+    if (data.report_mode) run.reportMode = data.report_mode;
+    if (data.topics) run.topics = data.topics;
   } catch (e) {
     showError("Step 2 (fetch market evidence)", e);
-    run.stage = "reports_ready";
-    setNav("reports");
+    if (run.chain_mode === "topics") {
+      run.stage = "topics_done";
+      setNav("topics");
+    } else {
+      run.stage = "reports_ready";
+      setNav("reports");
+    }
   }
   saveRunPointer();
   render();
@@ -1003,7 +1043,7 @@ document.getElementById("step2-confirm-btn").addEventListener("click", async () 
     if (data.demand) state.run.demand = data.demand;   // market-first: answerability is now marked
     if (data.long_tail_keywords) state.run.longtails = data.long_tail_keywords;   // market-first: they arrive with the picked facts, not at the evidence search
   } catch (e) {
-    showError("Step 3 (pick the facts)", e);
+    showError("Step 3 (filter the evidence)", e);
     state.run.stage = "search_done";
   }
   saveRunPointer();
@@ -1107,13 +1147,17 @@ document.getElementById("final-regenerate-btn").addEventListener("click", async 
 // Nav keys / panels: reports = Step 1 Market & Reports (orient + the report tabs, merged), evidence = Step 2 Evidence,
 // facts = Step 3 Pick the Facts, write = Step 4 Write the Article, final. (The old DOM ids step2-* / step3-* / step4-*
 // belong to the evidence / facts / write panels, and the old "step1" nav key is gone with the old confirm screen.)
-const NAV_ORDER = ["article", "reports", "evidence", "facts", "write", "final"];
+const NAV_ORDER = ["article", "reports", "topics", "evidence", "facts", "write", "final"];
+
+function isTopicsMode() { return !!state.run && state.run.chain_mode === "topics"; }
 
 function stepDoneFlags() {
   const stage = state.run ? state.run.stage : null;
   const atLeast = (stages) => stages.includes(stage) || !!state.result;
+  const topicsOn = isTopicsMode();
   return {
-    reports: atLeast(["search_pending", "search_done", "select_pending", "select_done", "write_pending", "write_done"]),
+    reports: atLeast(["topics_pending", "topics_ready", "topics_done", "search_pending", "search_done", "select_pending", "select_done", "write_pending", "write_done"]),
+    topics: topicsOn && ((!!state.run.topics?.result && !!state.run.topicsConfirmed) || atLeast(["topics_done", "search_pending", "search_done", "select_pending", "select_done", "write_pending", "write_done"])),
     evidence: atLeast(["search_done", "select_pending", "select_done", "write_pending", "write_done"]),
     facts: atLeast(["select_done", "write_pending", "write_done"]),
     write: stage === "write_done" || !!state.result,
@@ -1161,7 +1205,8 @@ function renderStepNav() {
     // Market & Reports opens as soon as a run exists (the start button runs /step1 while the
     // spinner on that very screen is up); Evidence once a fact sheet is confirmed
     reports: { unlocked: started, done: done.reports, pending: stage === "pending" },
-    evidence: { unlocked: done.reports || hasConfirmedSheet, done: done.evidence, pending: stage === "search_pending" },
+    topics: { unlocked: isTopicsMode() && started && stage !== "pending", done: done.topics, pending: stage === "topics_pending" },
+    evidence: { unlocked: isTopicsMode() ? done.topics : (done.reports || hasConfirmedSheet), done: done.evidence, pending: stage === "search_pending" },
     facts: { unlocked: done.evidence, done: done.facts, pending: stage === "select_pending" },
     write: { unlocked: done.facts, done: done.write, pending: stage === "write_pending" },
     final: { unlocked: done.write, done: done.final, pending: stage === "finalize_pending" },
@@ -1173,6 +1218,8 @@ function renderStepNav() {
     const unlocked = spec.always || spec.unlocked;
     btn.disabled = !unlocked;
     btn.classList.toggle("active", state.nav === key);
+    if (key === "topics") btn.hidden = !isTopicsMode();
+    if (key === "reports") btn.hidden = isTopicsMode();
 
     const iconEl = btn.querySelector(".step-icon");
     if (iconEl) {
@@ -1226,13 +1273,14 @@ function renderRunControls() {
 
   if (runActive) {
     const stageLabel = {
-      pending: "Step 1 · Market & Reports", orient_done: "Step 1 · Market & Reports",
-      reports: "Step 1 · Market & Reports", reports_pending: "Step 1 · Market & Reports", reports_ready: "Step 1 · Market & Reports",
-      search_pending: "Step 2 · Evidence", search_done: "Step 2 · Evidence",
-      select_pending: "Step 3 · Pick the Facts", select_done: "Step 3 · Pick the Facts",
+      pending: "Market & Reports", orient_done: "Market & Reports",
+      reports: "Market & Reports", reports_pending: "Market & Reports", reports_ready: "Market & Reports",
+      topics_pending: "Step 1 · Most Searched Topics (MSTs)", topics_ready: "Step 1 · Most Searched Topics (MSTs)", topics_done: "Step 1 · Most Searched Topics (MSTs)",
+      search_pending: "Step 2 · Evidence for MSTs", search_done: "Step 2 · Evidence for MSTs",
+      select_pending: "Step 3 · Filtered Evidence", select_done: "Step 3 · Filtered Evidence",
       write_pending: "Step 4 · Write the Article", write_done: "Step 4 · Write the Article",
-      finalize_pending: "Final · Check & Download",
-    }[state.run.stage] || "Step 1 · Market & Reports";
+      finalize_pending: "Final · SOP Verification & Download",
+    }[state.run.stage] || "Market & Reports";
     document.getElementById("run-active-text").textContent = `Run in progress — see ${stageLabel}`;
   }
 }
@@ -1869,7 +1917,7 @@ async function fsSave(container) {
     st.editing = false;
     st.draft = null;
   } catch (e) {
-    showError("Step 1 (save the fact sheet edits)", e);
+    showError("Market & Reports (save the fact sheet edits)", e);
   }
   st.saving = false;
   fsRender(container);
@@ -2013,6 +2061,232 @@ function sectionHeading(key) {
   return head === "subsegment" ? `Sub-segment: ${name}` : (SECTION_HIT_LABEL[head] || head);
 }
 
+// ---------------------------------------------------------------- Topics step (topics chain only)
+const TOPIC_FILTERS = [
+  ["recommended", "Recommended"], ["all", "All"], ["kept", "Kept"],
+  ["dropped_cmi", "Dropped – CMI"], ["dropped_rivals", "Dropped – rivals"], ["screened_out", "Screened out"],
+];
+
+function topicList(R) { return [...(R.topics || []), ...(R.screened_out || [])]; }
+
+function topicMatchesFilter(t, f) {
+  if (f === "all") return true;
+  if (f === "recommended") return !!t.recommended && t.status !== "screened_out";
+  return t.status === f;
+}
+
+async function runTopics(refresh) {
+  const run = state.run;
+  if (_runBusy() || !run) return;
+  const prev = run.stage;
+  run.stage = "topics_pending";
+  render();
+  try {
+    const T = await apiPost("/topics", { run_token: run.token, refresh: !!refresh });
+    run.topics = T;
+    run.topicsPick = (T.pick || []).slice();
+    run.topicsConfirmed = false;
+    run.stage = "topics_ready";
+  } catch (e) {
+    showError("Step 1 · MSTs (find topics)", e);
+    run.stage = prev === "topics_pending" ? (run.chain_mode === "topics" ? "orient_done" : "reports_ready") : prev;
+  }
+  saveRunPointer();
+  render();
+}
+
+function cmiSuggestions(run) {
+  const out = [];
+  const seen = new Set();
+  [run.cmiMatch, ...(run.candidates || [])].forEach((c) => {
+    if (c && c.news_id != null && !seen.has(c.news_id) && out.length < 5) { seen.add(c.news_id); out.push(c); }
+  });
+  return out;
+}
+
+async function chooseCmi(useCmi) {
+  const run = state.run;
+  if (_runBusy() || !run) return;
+  if (useCmi && run.cmiPick == null) return;
+  const prev = run.stage;
+  run.stage = "topics_pending";
+  render();
+  try {
+    const d = await apiPost("/topics/cmi", useCmi
+      ? { run_token: run.token, use_cmi: true, report_id: run.cmiPick, market: "" }
+      : { run_token: run.token, use_cmi: false, report_id: null, market: "" });
+    run.cmiDecision = d.cmi_decision;
+    run.report = d.report;
+    run.reportMode = d.report_mode;
+    run.topicsMarket = d.market;
+  } catch (e) {
+    showError("Step 1 · MSTs (CMI report choice)", e);
+    run.stage = prev;
+    saveRunPointer();
+    render();
+    return;
+  }
+  run.topics = null; run.topicsPick = null; run.topicsConfirmed = false;
+  run.stage = prev;          // runTopics sets its own pending stage
+  await runTopics(false);
+}
+
+document.getElementById("topics-cmi-yes-btn").addEventListener("click", () => chooseCmi(true));
+document.getElementById("topics-cmi-no-btn").addEventListener("click", () => chooseCmi(false));
+document.getElementById("topics-refresh-btn").addEventListener("click", () => runTopics(true));
+
+document.getElementById("topics-use-btn").addEventListener("click", async () => {
+  const run = state.run;
+  if (_runBusy() || !run || !run.topics || !run.topics.result) return;
+  const R = run.topics.result;
+  const ticked = new Set(run.topicsPick || []);
+  const ids = topicList(R).filter((t) => t.status !== "screened_out" && ticked.has(t.id)).map((t) => t.id);
+  if (ids.length < 1 || ids.length > 5) return;
+  try {
+    run.topics = await apiPost("/topics/choice", { run_token: run.token, topic_ids: ids });
+  } catch (e) { showError("Step 1 · MSTs (use these topics)", e); return; }
+  run.topicsConfirmed = true;
+  run.stage = "topics_done";
+  await runEvidence(run.cmiDecision || "cmi");
+});
+
+const PHRASE_SOURCES = [["google", "Google autocomplete"], ["bing", "Bing autocomplete"]];
+
+function topicCardHtml(t, R, maxDemand, ticked) {
+  const screened = t.status === "screened_out";
+  const statusLabel = { kept: "Kept", dropped_cmi: "Dropped – CMI already covers it", dropped_rivals: "Dropped – rivals already cover it", screened_out: "Screened out" }[t.status] || t.status;
+  const cs = t.coverage_summary || {};
+  const demand = Number(t.demand) || 0;
+  const pct = maxDemand > 0 ? Math.max(2, Math.round((demand / maxDemand) * 100)) : 0;
+  const demandLabel = pct >= 66 ? "High" : pct >= 33 ? "Medium" : "Low";
+  const cmiMap = { no: ["No", "good"], partial: ["Partly", "mid"], yes: ["Yes", "bad"] };
+  const [cmiLabel, cmiCls] = cmiMap[cs.cmi] || ["Not checked", ""];
+  const covMap = { low: ["Low", "good"], medium: ["Medium", "mid"], high: ["High", "bad"] };
+  const [covLabel, covCls] = covMap[t.coverage_level] || ["Not checked", ""];
+  const dots = (R.coverage || []).filter((c) => c.relation !== "unrelated").map((c) => {
+    const v = ((c.verdicts || {})[t.id] || {}).verdict;
+    const cls = v === "yes" ? "yes" : v === "partial" ? "partial" : "";
+    return `<span class="rival-dot ${cls}" title="${escapeHtml(c.source || c.url || "")}${v ? ": " + escapeHtml(v) : ""}"></span>`;
+  }).join("");
+  const angleRaw = String(t.intel || "").replace(/_/g, " ");
+  const angle = angleRaw ? angleRaw.charAt(0).toUpperCase() + angleRaw.slice(1) : "—";
+  const why = screened ? (t.screen && t.screen.note) : (t.recommend_reason || t.reason);
+  const phraseList = (t.phrases || []).map((p) => (typeof p === "string" ? p : (p.phrase || ""))).filter(Boolean);
+  const engMap = {};
+  (R.phrases || []).forEach((d) => { if (d && d.phrase) engMap[d.phrase] = d.engines || []; });
+  const phrases = phraseList.map((p) => {
+    const eng = (t.phrase_engines && t.phrase_engines[p]) || engMap[p] || [];
+    const present = PHRASE_SOURCES.filter(([key]) => eng.includes(key));
+    const srcDots = present.map(([key]) => `<span class="src-dot src-${key}"></span>`).join("");
+    const sourceNames = present.length ? present.map(([, label]) => label).join(", ") : "unknown";
+    return `<span class="topic-phrase" title="Source: ${escapeHtml(sourceNames)}">${srcDots}${escapeHtml(p)}</span>`;
+  }).join("");
+  const legend = phrases ? `<div class="src-legend">` + PHRASE_SOURCES.map(([key, label]) => `<span class="src-legend-item"><span class="src-dot src-${key}"></span>${label}</span>`).join("") + `</div>` : "";
+  const quotes = (R.coverage || []).filter((c) => c.relation !== "unrelated").map((c) => {
+    const v = (c.verdicts || {})[t.id];
+    if (!v) return "";
+    const link = c.url ? `<a href="${escapeHtml(c.url)}" target="_blank" rel="noopener">${escapeHtml(c.source || c.url)}</a>` : escapeHtml(c.source || "");
+    return `<li>${link} <span class="option-caption">${escapeHtml(v.verdict || "")}</span>${v.quote ? `<span class="option-caption">&ldquo;${escapeHtml(v.quote)}&rdquo;${v.quote_ok === false ? " (quote not verified)" : ""}</span>` : ""}</li>`;
+  }).join("");
+  const details = (phrases || quotes) ? `<details><summary>Searched phrases (${phraseList.length})${quotes ? " and coverage" : ""}</summary>`
+    + legend
+    + (phrases ? `<div class="topic-phrases">${phrases}</div>` : "")
+    + (quotes ? `<p class="kv-label">Coverage by page</p><ul class="plain-list">${quotes}</ul>` : "") + `</details>` : "";
+  const isSel = ticked.has(t.id) && !screened;
+  const box = screened ? "" : `<input type="checkbox" class="topic-check" data-topic="${escapeHtml(t.id)}" ${isSel ? "checked" : ""}>`;
+  return `<div class="topic-card${isSel ? " selected" : ""}${screened ? " screened" : ""}" data-topic="${escapeHtml(t.id)}">
+    <div class="topic-head">${box}<div class="topic-head-text"><div class="topic-title">${escapeHtml(t.topic)}</div>${t.analyst_question ? `<p class="topic-question">${escapeHtml(t.analyst_question)}</p>` : ""}</div>${t.recommended ? `<span class="topic-rec">&#9733; Recommended</span>` : ""}</div>
+    <div class="topic-stats">
+      <div class="topic-stat"><span class="topic-stat-label">Search demand</span><div class="topic-demand" title="Demand ${escapeHtml(String(Math.round(demand * 10) / 10))}"><span style="width:${pct}%"></span></div><span class="topic-stat-value">${demandLabel}</span></div>
+      <div class="topic-stat"><span class="topic-stat-label">CMI covers</span><span class="topic-pill ${cmiCls}">${cmiLabel}</span></div>
+      <div class="topic-stat"><span class="topic-stat-label">Rival coverage</span><span class="topic-pill ${covCls}">${covLabel}</span><span class="topic-dots">${dots}</span><span class="topic-stat-sub">${(cs.rivals_yes || []).length} full · ${(cs.rivals_partial || []).length} partial of ${cs.rival_pages_checked ?? 0} pages</span></div>
+      <div class="topic-stat"><span class="topic-stat-label">Angle</span><span class="topic-stat-value">${escapeHtml(angle)}</span></div>
+    </div>
+    ${t.status !== "kept" ? `<p class="topic-status">${escapeHtml(statusLabel)}</p>` : ""}${why ? `<p class="topic-why">${escapeHtml(why)}</p>` : ""}${details}</div>`;
+}
+
+function renderTopicsPanel() {
+  const run = state.run;
+  const spinner = document.getElementById("topics-spinner");
+  const content = document.getElementById("topics-content");
+  const refreshBtn = document.getElementById("topics-refresh-btn");
+  const T = run && run.topics;
+  const R = T && T.result;
+  const busy = !!run && run.stage === "topics_pending";
+  spinner.hidden = !(busy || run?.stage === "pending");
+  refreshBtn.disabled = busy;
+  refreshBtn.hidden = !R;
+  const yesBtn = document.getElementById("topics-cmi-yes-btn");
+  const noBtn = document.getElementById("topics-cmi-no-btn");
+  const listEl = document.getElementById("topics-cmi-list");
+  const currentEl = document.getElementById("topics-cmi-current");
+  if (run && run.token) {
+    if (run.cmiPick === undefined) run.cmiPick = run.cmiMatch ? run.cmiMatch.news_id : null;
+    const sugg = cmiSuggestions(run);
+    listEl.innerHTML = sugg.length
+      ? sugg.map((s) => `<label class="cmi-option-card${run.cmiPick === s.news_id ? " checked" : ""}"><input type="radio" name="topics-cmi" value="${s.news_id}" ${run.cmiPick === s.news_id ? "checked" : ""} ${busy ? "disabled" : ""}> <span class="cmi-option-name"><a href="${escapeHtml(s.url || "")}" target="_blank" rel="noopener">${escapeHtml(s.keyword || "")}</a></span>${run.cmiMatch && run.cmiMatch.news_id === s.news_id ? '<span class="cmi-option-badge">Exact match</span>' : ""}</label>`).join("")
+      : `<p class="market-empty">No CMI report suggestions for this market.</p>`;
+    listEl.querySelectorAll('input[name="topics-cmi"]').forEach((input) => {
+      input.addEventListener("change", () => { run.cmiPick = Number(input.value); saveRunPointer(); renderTopicsPanel(); });
+    });
+    const picked = sugg.find((s) => s.news_id === run.cmiPick);
+    currentEl.textContent = run.cmiDecision === "cmi" ? "Using the CMI report " + (picked ? picked.keyword : "") + "."
+      : run.cmiDecision === "none" ? `Proceeding without a CMI report (market: ${run.topicsMarket || run.ownMarket || ""}).`
+      : "";
+    yesBtn.hidden = !sugg.length;
+    yesBtn.disabled = busy || run.cmiPick == null;
+    noBtn.textContent = `Proceed without CMI report (market: ${run.ownMarket || "agent's market"})`;
+    noBtn.disabled = busy;
+  } else {
+    listEl.innerHTML = "";
+    currentEl.textContent = "";
+    yesBtn.hidden = true;
+    noBtn.disabled = true;
+  }
+  if (!R || busy) { content.hidden = true; return; }
+  content.hidden = false;
+  if (!run.topicsPick) run.topicsPick = (T.pick || []).slice();
+  if (!run.topicsFilter) run.topicsFilter = "recommended";
+  const all = topicList(R);
+  const ticked = new Set(run.topicsPick);
+  const maxDemand = Math.max(0, ...all.map((t) => Number(t.demand) || 0));
+
+  document.getElementById("topics-summary").innerHTML =
+    `<span class="topics-summary-market">${escapeHtml(R.market || "")}</span>` +
+    `<span class="topics-stat"><strong>${escapeHtml(String(R.queries_total ?? 0))}</strong> searches found</span>` +
+    `<span class="topics-stat"><strong>${escapeHtml(String(R.queries_research ?? 0))}</strong> used for research</span>` +
+    `<span class="topics-stat"><strong>${(R.pages || []).length}</strong> rival pages checked</span>`;
+
+  const filters = document.getElementById("topics-filters");
+  filters.innerHTML = TOPIC_FILTERS.map(([key, label]) =>
+    `<button type="button" class="topics-pill${run.topicsFilter === key ? " active" : ""}" data-filter="${key}">${escapeHtml(label)} <span class="topics-pill-count">${all.filter((t) => topicMatchesFilter(t, key)).length}</span></button>`).join("");
+  filters.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { run.topicsFilter = b.dataset.filter; render(); }));
+
+  const shown = all.filter((t) => topicMatchesFilter(t, run.topicsFilter));
+  const list = document.getElementById("topics-list");
+  list.innerHTML = shown.length ? shown.map((t) => topicCardHtml(t, R, maxDemand, ticked)).join("") : `<p class="market-empty">No topics in this view.</p>`;
+  list.querySelectorAll(".topic-check").forEach((cb) => cb.addEventListener("change", () => {
+    const id = cb.dataset.topic;
+    const set = new Set(run.topicsPick);
+    if (cb.checked) set.add(id); else set.delete(id);
+    run.topicsPick = [...set];
+    renderTopicsPanel();
+  }));
+  list.querySelectorAll(".topic-card[data-topic]").forEach((card) => {
+    if (card.classList.contains("screened")) return;
+    card.addEventListener("click", (e) => {
+      if (e.target.closest("details, a, input")) return;
+      card.querySelector(".topic-check")?.click();
+    });
+  });
+
+  const valid = new Set(all.filter((t) => t.status !== "screened_out").map((t) => t.id));
+  const n = run.topicsPick.filter((id) => valid.has(id)).length;
+  document.getElementById("topics-count").textContent = `${n} picked`;
+  document.getElementById("topics-warn").textContent = (n >= 1 && n <= 5 && (n < 3 || n > 4) ? "Fewer than 3 or more than 4 topics is allowed, but 3-4 works best." : "") || "Pick 3-4 topics";
+  document.getElementById("topics-use-btn").disabled = n < 1 || n > 5;
+}
+
 function renderEvidencePanel() {
   const spinner = document.getElementById("step2-spinner");
   const content = document.getElementById("step2-content");
@@ -2051,12 +2325,31 @@ function renderEvidencePanel() {
   document.getElementById("step2-hits-count").textContent = hits.length;
   const subs = state.run.subsegments || [];
   const sectionHits = state.run.sectionHits || {};
+  const topicMode = state.run.chain_mode === "topics";
+  const topicCounts = (state.run.topics && state.run.topics.evidence_counts) || {};
+  const sectionLabels = document.querySelectorAll("#step2-sections-block .kv-label");
+  const sectionHint = document.querySelector("#step2-sections-block .field-hint");
+  if (sectionLabels.length > 1 && sectionHint) {
+    if (topicMode) {
+      sectionLabels[0].textContent = "Picked topics";
+      sectionHint.textContent = "One search ran per picked topic; the number is how many results it found.";
+    }
+    sectionLabels[1].hidden = topicMode;
+    document.getElementById("step2-section-hits").hidden = topicMode;
+  }
+  if (topicMode) {
+    document.getElementById("step2-sections-block").hidden = false;
+    document.getElementById("step2-subsegments").innerHTML = Object.entries(topicCounts).length
+      ? Object.entries(topicCounts).map(([id, n]) => `<li><strong>${escapeHtml(topicNameById(id))}</strong> <span class="option-caption">${escapeHtml(String(n))} result${n === 1 ? "" : "s"}</span></li>`).join("")
+      : `<li class="empty-note">No topic results yet.</li>`;
+  } else {
   document.getElementById("step2-sections-block").hidden = !subs.length && !Object.keys(sectionHits).length;
   document.getElementById("step2-subsegments").innerHTML = subs.length
     ? subs.map((s) => `<li><strong>${escapeHtml(s.name)}</strong> <span class="option-caption">${escapeHtml(s.split)}</span></li>`).join("")
     : `<li class="empty-note">The report names no segment split, so there is no sub-segment to search.</li>`;
   document.getElementById("step2-section-hits").innerHTML = Object.entries(sectionHits).map(([k, n]) =>
     `<span class="section-chip">${escapeHtml(SECTION_HIT_LABEL[k] || k)} <strong>${n}</strong></span>`).join("");
+  }
   const timings = state.run.timings;
   document.getElementById("step2-timing").hidden = !timings;
   document.getElementById("step2-timing-stages").hidden = !timings;
@@ -2131,6 +2424,14 @@ function renderEvidencePanel() {
   document.getElementById("step2-confirm-block").hidden = !isSearchDone;
 }
 
+// A topic's display name from the topics payload ("kp" is the fixed Key players topic).
+function topicNameById(id) {
+  if (id === "kp") return "Key players";
+  const list = (state.run && state.run.topics && state.run.topics.result && state.run.topics.result.topics) || [];
+  const t = list.find((x) => String(x.id) === String(id));
+  return (t && (t.name || t.title || t.topic)) || String(id);
+}
+
 // ---------------------------------------------------------------- render: step3 panel (fetch market report facts)
 function renderStep3Panel() {
   const spinner = document.getElementById("step3-spinner");
@@ -2180,9 +2481,20 @@ function renderStep3Panel() {
     return `<li>${escapeHtml(e.fact)} <span class="option-caption">${withTag ? escapeHtml(tag) + " &middot; " : ""}source: ${sourceEl}</span></li>`;
   };
   // Market-first chain: every fact sits in exactly one section; show them grouped, with the count and a "thin" badge below the minimum.
-  const sectionCounts = state.run.sectionCounts || {};
-  const grouped = Object.keys(sectionCounts).length > 0;
-  document.getElementById("step3-sections").innerHTML = grouped ? Object.entries(sectionCounts).map(([key, n]) => {
+  const topicFacts = state.run.selection?.mode === "topics";
+  const topicFactLi = (e) => `<li>${escapeHtml(e.text)} <span class="option-caption">source: ${e.url ? `<a href="${escapeHtml(e.url)}" target="_blank" rel="noopener">${escapeHtml(e.source || "web")}</a>` : escapeHtml(e.source || "web")}${e.date ? ` &middot; ${escapeHtml(e.date)}` : ""}</span></li>`;
+  const sectionCounts = topicFacts ? {} : (state.run.sectionCounts || {});
+  const grouped = topicFacts || Object.keys(sectionCounts).length > 0;
+  let topicGroupsHtml = "";
+  if (topicFacts) {
+    const order = [];
+    facts.forEach((e) => { if (!order.includes(e.topic)) order.push(e.topic); });
+    topicGroupsHtml = order.map((tid) => {
+      const mine = facts.filter((e) => e.topic === tid);
+      return `<div class="evidence-group"><h4 class="evidence-group-title">${escapeHtml(topicNameById(tid))} <span class="section-chip">${mine.length}</span></h4><ul class="plain-list">${mine.map(topicFactLi).join("")}</ul></div>`;
+    }).join("") || `<p class="empty-note">No supporting web facts survived review for the picked topics. You can still continue.</p>`;
+  }
+  document.getElementById("step3-sections").innerHTML = topicFacts ? topicGroupsHtml : grouped ? Object.entries(sectionCounts).map(([key, n]) => {
     const [head, name] = [key.split(":")[0], key.includes(":") ? key.slice(key.indexOf(":") + 1) : ""];
     const mine = facts.filter((e) => (head === "subsegment" ? e.section === "subsegment" && e.subsegment === name : e.section === head));
     const min = (state.run.sectionMinimums || {})[key] ?? SECTION_MIN[head] ?? 0;
@@ -2201,7 +2513,7 @@ function renderStep3Panel() {
   const claimsForBacking = (state.run.orient && state.run.orient.claims_to_back) || [];
   const backing = (state.run.selection && state.run.selection.claim_backing) || [];
   const stanceLabel = { supports: "Supports", qualifies: "Qualifies", contradicts: "Contradicts" };
-  document.getElementById("step3-claims-block").hidden = claimsForBacking.length === 0;
+  document.getElementById("step3-claims-block").hidden = topicFacts || claimsForBacking.length === 0;
   document.getElementById("step3-claim-backing").innerHTML = claimsForBacking.map((c) => {
     const items = backing.filter((b) => b.claim_id === c.id);
     const body = items.length
@@ -2217,7 +2529,7 @@ function renderStep3Panel() {
 
   const subheadingQuestions = (state.run.questions && state.run.questions.subheading_questions) || [];
   const questionBacking = (state.run.selection && state.run.selection.question_backing) || [];
-  document.getElementById("step3-questions-block").hidden = subheadingQuestions.length === 0;
+  document.getElementById("step3-questions-block").hidden = topicFacts || subheadingQuestions.length === 0;
   document.getElementById("step3-question-backing").innerHTML = subheadingQuestions.map((q) => {
     const items = questionBacking.filter((b) => b.question_id === q.id);
     const body = items.length
@@ -2244,7 +2556,7 @@ function renderStep3Panel() {
     commercial_pricing: "Commercial / pricing",
     vendor_comparison: "Vendor comparison",
   };
-  document.getElementById("step3-longtails-block").hidden = longtails.length === 0;
+  document.getElementById("step3-longtails-block").hidden = topicFacts || longtails.length === 0;
   document.getElementById("step3-longtails").innerHTML = longtails.map((t) => {
     const intent = longtailIntentLabel[t.intent] || t.intent;
     const why = t.why ? ` &middot; ${escapeHtml(t.why)}` : "";
@@ -3170,6 +3482,7 @@ function render() {
   showPanel(sopOpen ? "sopcheck" : state.article ? state.nav : "empty");
   if (state.article) { renderArticlePanel(); renderSponsorCandidates(); }
   renderReportsPanel();
+  renderTopicsPanel();
   renderEvidencePanel();
   renderStep3Panel();
   renderStep4Panel();
