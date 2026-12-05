@@ -1,18 +1,13 @@
-"""Find rival research firms' report pages for a market: a fast finder (web search + plain fetch) and a stealth-browser finder (Google, laptop only)."""
+"""Find rival research firms' report pages for a market: a fast finder (web search + plain fetch), a sitemap finder (rival sitemaps + plain fetch) and a browser finder (off-screen Edge, for the 4 sites that block plain fetches)."""
 import json
-import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
 import config
 import external_reports
-from topic_gap import mining
+from topic_gap import browser_rivals, mining, sitemaps
 
 HOSTS = "marketsandmarkets fortunebusinessinsights imarcgroup mordorintelligence grandviewresearch marketresearchfuture industryarc researchandmarkets precedenceresearch technavio statista gminsights pristinemarketinsights skyquestt alliedmarketresearch expertmarketresearch custommarketinsights researchnester businessresearchinsights thebusinessresearchcompany verifiedmarketreports futuremarketinsights cognitivemarketresearch credenceresearch".split()
-
-_BROWSER_SCRIPT = Path(__file__).resolve().parent / "browser_fetch.py"
-
 
 def _max_age_s() -> float:
     return config.TOPIC_RIVAL_CACHE_DAYS * 86400
@@ -54,59 +49,73 @@ def _fast(market, parents, folder, logger) -> list[dict]:
     return pages
 
 
-def _browser_pages(out, skip) -> list[dict]:
-    if not out.exists():
+def _sitemap(core, folder, skip, logger) -> list[dict]:
+    cache = folder / "rivals_sitemap.json"
+    if cache.exists():
+        try:
+            data = json.loads(cache.read_text(encoding="utf-8"))
+            if config.TOPIC_FROZEN or time.time() - float(data.get("saved", 0)) < _max_age_s():
+                return data.get("pages", [])
+        except Exception:
+            pass
+    if config.TOPIC_FROZEN:
         return []
-    try:
-        data = json.loads(out.read_text(encoding="utf-8"))
-    except Exception:
-        return []
+    pairs = sitemaps.find_pages(core, [h for h in HOSTS if h not in skip], logger)
+
+    def read(item):
+        return item, external_reports.read_page(item[1], logger)
+
     pages = []
-    for h, e in data.items():
-        if h in skip or not (e.get("text") or "").strip():
-            continue
-        pages.append({"host": h, "url": e.get("url") or "", "title": e.get("title") or "", "text": e["text"], "finder": "browser"})
+    with ThreadPoolExecutor(4) as ex:
+        for (host, url), text in ex.map(read, pairs):
+            if len(text or "") >= 1500:
+                pages.append({"host": host, "url": url, "title": "", "text": text, "finder": "sitemap"})
+    cache.write_text(json.dumps({"saved": time.time(), "pages": pages}, ensure_ascii=False), encoding="utf-8")
     return pages
 
 
-def _browser(core, parents, folder, skip, logger) -> list[dict]:
-    if config.TOPIC_FROZEN:
-        return _browser_pages(folder / "rivals_browser.json", skip)
-    if not Path(config.TOPIC_BROWSER_PYTHON).exists():
-        logger.warning(f"[topic_gap] browser python not found at {config.TOPIC_BROWSER_PYTHON}; skipping the browser finder")
-        return []
-    out = folder / "rivals_browser.json"
-    if out.exists() and time.time() - out.stat().st_mtime >= _max_age_s():
-        out.unlink()
-    complete = False
-    if out.exists():
+def _browser(core, folder, logger) -> list[dict]:
+    cache = folder / "rivals_browser_hosts.json"
+    if cache.exists():
         try:
-            have = json.loads(out.read_text(encoding="utf-8"))
-            complete = all(h in have for h in HOSTS if h not in skip)
+            data = json.loads(cache.read_text(encoding="utf-8"))
+            if config.TOPIC_FROZEN or time.time() - float(data.get("saved", 0)) < _max_age_s():
+                return data.get("pages", [])
         except Exception:
-            out.unlink()
-    if not complete:
-        cmd = [config.TOPIC_BROWSER_PYTHON, "-u", str(_BROWSER_SCRIPT), "--core", core,
-               "--parents", json.dumps(list(parents)[:2]), "--out", str(out),
-               "--profile", str(mining.CACHE / "browser_profile"),
-               "--extension", config.TOPIC_BROWSER_EXTENSION, "--skip-hosts", json.dumps(sorted(skip))]
-        try:
-            r = subprocess.run(cmd, timeout=5400)
-            logger.info(f"[topic_gap] browser finder exited with code {r.returncode}"
-                        + (" (Google blocked; partial results used)" if r.returncode == 2 else ""))
-        except subprocess.TimeoutExpired:
-            logger.warning("[topic_gap] browser finder timed out; partial results used")
-    return _browser_pages(out, skip)
+            pass
+    if config.TOPIC_FROZEN:
+        return []
+    pages = browser_rivals.find_pages(core, logger)
+    if pages is None:
+        return []
+    cache.write_text(json.dumps({"saved": time.time(), "pages": pages}, ensure_ascii=False), encoding="utf-8")
+    return pages
 
 
 def find_rival_pages(market, core, parents, logger, mode=None) -> list[dict]:
-    mode = (mode or config.TOPIC_RIVAL_MODE or "both").lower()
+    mode = (mode or config.TOPIC_RIVAL_MODE or "all").lower()
+    if mode not in ("fast", "sitemap", "browser", "all"):
+        mode = "all"
     folder = mining.CACHE / mining.slugify(core)
     folder.mkdir(parents=True, exist_ok=True)
-    fast, browser = [], []
-    if mode in ("fast", "both"):
-        fast = _fast(market, parents, folder, logger)
-    if mode in ("browser", "both"):
-        browser = _browser(core, parents, folder, {p["host"] for p in fast}, logger)
-    have = {p["host"] for p in fast}
-    return fast + [p for p in browser if p["host"] not in have]
+    fast, sitemap, browser = [], [], []
+    ex = ThreadPoolExecutor(1)
+    fut = ex.submit(_browser, core, folder, logger) if mode in ("browser", "all") else None
+    try:
+        if mode in ("fast", "all"):
+            fast = _fast(market, parents, folder, logger)
+        if mode in ("sitemap", "all"):
+            sitemap = _sitemap(core, folder, {p["host"] for p in fast}, logger)
+    finally:
+        if fut:
+            try:
+                browser = fut.result()
+            except Exception as e:
+                logger.warning(f"[topic_gap] browser finder failed: {e}")
+        ex.shutdown()
+    pages, have = list(fast), {p["host"] for p in fast}
+    for p in sitemap + browser:
+        if p["host"] not in have:
+            have.add(p["host"])
+            pages.append(p)
+    return pages

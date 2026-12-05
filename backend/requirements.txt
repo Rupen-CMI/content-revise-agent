@@ -4,6 +4,7 @@ uvicorn[standard]
 python-multipart          # file uploads (/upload)
 openai                   # LLM client (llm.py)
 httpx                    # live report fetch
+patchright               # rival sites that block plain fetches (drives the laptop's own Edge)
 trafilatura              # article-text extraction from report pages
 beautifulsoup4
 lxml

@@ -1,0 +1,160 @@
+"""Finds report pages on the rival sites that block plain fetches, using an off-screen Edge window (no Google)."""
+import json
+import random
+import re
+import time
+from collections import deque
+from urllib.parse import urlparse
+
+import config
+from topic_gap import mining, sitemaps
+
+SITEMAP_HOSTS = ("marketsandmarkets", "grandviewresearch")
+SEARCH_HOSTS = ("fortunebusinessinsights", "businessresearchinsights")
+PROFILE = mining.CACHE / "edge_profile"
+FETCH = "async (u) => { try { const r = await fetch(u, {credentials:'include'}); return [r.status, await r.text()]; } catch(e) { return [0, String(e)]; } }"
+HAS_SEARCH = r"() => { const f = [...document.querySelectorAll('form')].find(f => /\/search$/.test(f.action)); return !!(f && f.querySelector('input[name=search]')); }"
+SUBMIT = r"(q) => { const f = [...document.querySelectorAll('form')].find(f => /\/search$/.test(f.action)); const i = f && f.querySelector('input[name=search]'); if (!i) return false; i.value = q; f.submit(); return true; }"
+LINKS = "() => [...document.querySelectorAll('a')].map(a => a.href)"
+TEXT = "() => { for (const s of ['nav','footer','header','script','style','noscript']) document.querySelectorAll(s).forEach(e => e.remove()); return document.body.innerText }"
+
+
+def _launch(pw):
+    err = None
+    for ch in ("msedge", "chrome"):
+        try:
+            return pw.chromium.launch_persistent_context(
+                str(PROFILE), channel=ch, headless=False, no_viewport=True, args=["--window-position=-32000,-32000"])
+        except Exception as e:
+            err = e
+    raise err
+
+
+def _open(page, url) -> bool:
+    try:
+        page.goto(url, timeout=60000)
+    except Exception:
+        return False
+    for _ in range(20):
+        page.wait_for_timeout(1500)
+        try:
+            content = page.content()
+        except Exception:
+            continue
+        if "just a moment" not in content.lower()[:5000]:
+            return True
+    return False
+
+
+def _sitemap_urls(page, host, logger) -> list[str]:
+    cache = sitemaps.CACHE_DIR / f"{host}.json"
+    if cache.exists():
+        try:
+            data = json.loads(cache.read_text(encoding="utf-8"))
+            if data.get("status") == "ok" and time.time() - float(data.get("saved", 0)) < config.TOPIC_RIVAL_CACHE_DAYS * 86400:
+                return data.get("urls", [])
+        except Exception:
+            pass
+    domain = f"https://www.{host}.com"
+    status, robots = page.evaluate(FETCH, f"{domain}/robots.txt")
+    queue = deque()
+    for m in re.finditer(r"^\s*sitemap:\s*(\S+)", robots if status == 200 else "", re.I | re.M):
+        if m.group(1) not in queue:
+            queue.append(m.group(1))
+    if not queue:
+        queue.append(f"{domain}/sitemap.xml")
+    seen, docs, urls = set(queue), 0, []
+    while queue and docs < sitemaps.MAX_DOCS:
+        u = queue.popleft()
+        docs += 1
+        try:
+            status, xml = page.evaluate(FETCH, u)
+            if status != 200 or "<loc" not in xml.lower():
+                continue
+            locs = sitemaps._LOC.findall(xml)
+            index = "<sitemapindex" in xml.lower()
+            for c in locs:
+                if index or urlparse(c).path.lower().endswith((".xml", ".xml.gz")):
+                    if c not in seen and not sitemaps.SKIP_CHILD.search(urlparse(c).path):
+                        seen.add(c)
+                        queue.append(c)
+                else:
+                    urls.append(c)
+        except Exception as e:
+            logger.warning(f"[topic_gap] browser sitemap {u}: {e}")
+        time.sleep(0.3)
+    urls = list(dict.fromkeys(u for u in urls if sitemaps._is_report(u)))
+    if urls:
+        try:
+            sitemaps.CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            cache.write_text(json.dumps({"saved": time.time(), "status": "ok", "urls": urls}, ensure_ascii=False), encoding="utf-8")
+        except Exception:
+            pass
+    return urls
+
+
+def _search_urls(page, host, core) -> list[str]:
+    for attempt in range(2):
+        if page.evaluate(HAS_SEARCH):
+            break
+        if attempt:
+            return []
+        _open(page, f"https://www.{host}.com/")
+        page.wait_for_timeout(3000)
+    with page.expect_navigation(timeout=45000):
+        page.evaluate(SUBMIT, core)
+    page.wait_for_timeout(3000)
+    links = page.evaluate(LINKS)
+    out = []
+    for u in dict.fromkeys(links):
+        p = urlparse(u)
+        if host in p.netloc and "/enquiry/" not in p.path and "select-license" not in p.path and sitemaps._is_report(u):
+            out.append(u)
+    return out
+
+
+def find_pages(core, logger, hosts=None) -> list[dict] | None:
+    hosts = [h for h in SITEMAP_HOSTS + SEARCH_HOSTS if not hosts or h in hosts]
+    if config.TOPIC_FROZEN:
+        return []
+    try:
+        from patchright.sync_api import sync_playwright
+    except Exception as e:
+        logger.warning(f"[topic_gap] browser finder unavailable: {e}")
+        return None
+    pages, reached = [], 0
+    with sync_playwright() as pw:
+        try:
+            ctx = _launch(pw)
+        except Exception as e:
+            logger.warning(f"[topic_gap] browser finder unavailable: {e}")
+            return None
+        try:
+            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            for i, host in enumerate(hosts):
+                if i:
+                    time.sleep(random.uniform(2, 4))
+                try:
+                    if not _open(page, f"https://www.{host}.com/"):
+                        logger.info(f"[topic_gap] browser {host}: blocked")
+                        continue
+                    reached += 1
+                    cands = _sitemap_urls(page, host, logger) if host in SITEMAP_HOSTS else _search_urls(page, host, core)
+                    url = sitemaps.match(cands, core)
+                    if not url:
+                        logger.info(f"[topic_gap] browser {host}: no match")
+                        continue
+                    _open(page, url)
+                    page.wait_for_timeout(2000)
+                    text = page.evaluate(TEXT)
+                    text = re.sub(r"\n\s*\n+", "\n", "\n".join(l.strip() for l in text.splitlines())).strip()
+                    if len(text) >= 1500 and not any(b in text.lower()[:2500] for b in ("just a moment", "access denied", "verify you are human")):
+                        pages.append({"host": host, "url": url, "title": "", "text": text, "finder": "browser"})
+                        logger.info(f"[topic_gap] browser {host}: {url} ({len(text)} chars)")
+                    else:
+                        logger.info(f"[topic_gap] browser {host}: {url} unreadable")
+                except Exception as e:
+                    logger.warning(f"[topic_gap] browser {host}: {e}")
+        finally:
+            ctx.close()
+    return pages if reached else None

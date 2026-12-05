@@ -100,9 +100,7 @@ SEARCH_CACHE_DIR = Path(os.getenv("CMI_SEARCH_CACHE_DIR") or (Path(__file__).par
 
 # ---- Topic-gap chain (docs/TOPIC_GAP_PLAN.md)
 CHAIN_MODE = os.getenv("CHAIN_MODE", "topics").strip().lower()          # "topics" or "sections"
-TOPIC_RIVAL_MODE = os.getenv("TOPIC_RIVAL_MODE", "both").strip().lower()  # "fast", "browser" or "both"
-TOPIC_BROWSER_PYTHON = os.getenv("TOPIC_BROWSER_PYTHON", r"C:\Users\rupen\Documents\Coherent-Quadrant-main\.venv\Scripts\python.exe")
-TOPIC_BROWSER_EXTENSION = os.getenv("TOPIC_BROWSER_EXTENSION", r"C:\Users\rupen\Documents\Coherent-Quadrant-main\extensions\captcha-raptor\extension")
+TOPIC_RIVAL_MODE = os.getenv("TOPIC_RIVAL_MODE", "all").strip().lower()  # "fast", "sitemap", "browser" or "all"
 TOPIC_RIVAL_CACHE_DAYS = int(os.getenv("TOPIC_RIVAL_CACHE_DAYS", "30"))
 TOPIC_PICK_MAX = int(os.getenv("TOPIC_PICK_MAX", "4"))
 # Thinking for the topic engine's query labelling and topic grouping calls ("" = off). DeepSeek treats any effort value as
