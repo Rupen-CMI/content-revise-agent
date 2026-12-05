@@ -78,6 +78,16 @@ def entries(n: int) -> list[reports.CatalogEntry]:
 
 
 @contextmanager
+def fake_coverage(mapping):
+    orig = reports.coverage
+    reports.coverage = lambda ids: {i: t for i, t in mapping.items() if i in ids}
+    try:
+        yield
+    finally:
+        reports.coverage = orig
+
+
+@contextmanager
 def fake_chat_json(fn):
     orig = llm.chat_json
     llm.chat_json = fn
@@ -99,27 +109,27 @@ def recorded(result_json, system: str = ""):
 
 # valid placements: tier order first, original rank order inside each tier
 order_json = {"tiers": [{"id": 1, "tier": 2}, {"id": 2, "tier": 1}, {"id": 3, "tier": 2}, {"id": 4, "tier": 1}]}
-with fake_chat_json(recorded(order_json)):
+with fake_coverage({}), fake_chat_json(recorded(order_json)):
     out = pipeline.run_tier_catalog(ORIENT, ARTICLE, entries(4), LOG)
 check("tier catalog: entries ordered by tier then by original rank",
       [(e.keyword, e.tier) for e in out] == [("A2 Market", 1), ("A4 Market", 1), ("A1 Market", 2), ("A3 Market", 2)],
       str([(e.keyword, e.tier) for e in out]))
 
 zero_json = {"tiers": [{"id": 1, "tier": 0}, {"id": 2, "tier": 2}]}
-with fake_chat_json(recorded(zero_json)):
+with fake_coverage({}), fake_chat_json(recorded(zero_json)):
     out = pipeline.run_tier_catalog(ORIENT, ARTICLE, entries(3), LOG)
 check("tier catalog: tier 0 placements are dropped, an unanswered report stays untiered after the tiered ones",
       [(e.keyword, e.tier) for e in out] == [("A2 Market", 2), ("A3 Market", None)], str([(e.keyword, e.tier) for e in out]))
 
 bad_json = {"tiers": [{"id": 0, "tier": 1}, {"id": 4, "tier": 1}, {"id": 3, "tier": 9}, {"id": 2, "tier": "3"},
                       {"id": 1, "tier": 1}, {"tier": 1}, {"id": 3, "tier": "x"}]}
-with fake_chat_json(recorded(bad_json)):
+with fake_coverage({}), fake_chat_json(recorded(bad_json)):
     out = pipeline.run_tier_catalog(ORIENT, ARTICLE, entries(3), LOG)
 check("tier catalog: out-of-range and invalid ids/tiers are ignored (the report with no valid answer stays untiered)",
       [(e.keyword, e.tier) for e in out] == [("A1 Market", 1), ("A2 Market", 3), ("A3 Market", None)], str([(e.keyword, e.tier) for e in out]))
 
 dup_json = {"tiers": [{"id": 2, "tier": 3}, {"id": 2, "tier": 1}]}
-with fake_chat_json(recorded(dup_json)):
+with fake_coverage({}), fake_chat_json(recorded(dup_json)):
     out = pipeline.run_tier_catalog(ORIENT, ARTICLE, entries(3), LOG)
 check("tier catalog: a duplicate id is ignored and only its first placement counts",
       [(e.keyword, e.tier) for e in out] == [("A2 Market", 3), ("A1 Market", None), ("A3 Market", None)], str([(e.keyword, e.tier) for e in out]))
@@ -129,17 +139,17 @@ def boom(system_arg, user_arg, **kwargs):
     raise llm.LLMError("down")
 
 
-with fake_chat_json(boom):
+with fake_coverage({}), fake_chat_json(boom):
     out = pipeline.run_tier_catalog(ORIENT, ARTICLE, entries(7), LOG)
 check("tier catalog: an LLMError falls back to the first 5 candidates untiered",
       [e.keyword for e in out] == [f"A{i} Market" for i in range(1, 6)] and all(e.tier is None for e in out))
 
-with fake_chat_json(recorded({"tiers": [{"id": 99, "tier": 1}]})):
+with fake_coverage({}), fake_chat_json(recorded({"tiers": [{"id": 99, "tier": 1}]})):
     out = pipeline.run_tier_catalog(ORIENT, ARTICLE, entries(3), LOG)
 check("tier catalog: nothing valid in the answer falls back to 5 (or fewer) untiered",
       [e.keyword for e in out] == [f"A{i} Market" for i in range(1, 4)] and all(e.tier is None for e in out))
 
-with fake_chat_json(recorded({})):
+with fake_coverage({}), fake_chat_json(recorded({})):
     out = pipeline.run_tier_catalog(ORIENT, ARTICLE, entries(3), LOG)
 check("tier catalog: a missing 'tiers' key falls back to untiered", all(e.tier is None and e.keyword == f"A{i} Market" for i, e in enumerate(out, 1)))
 
@@ -148,7 +158,7 @@ def never(*args, **kwargs):
     raise AssertionError("llm.chat_json must not be called for an empty candidate list")
 
 
-with fake_chat_json(never):
+with fake_coverage({}), fake_chat_json(never):
     check("tier catalog: an empty candidate list makes no LLM call", pipeline.run_tier_catalog(ORIENT, ARTICLE, [], LOG) == [])
 
 
@@ -157,17 +167,23 @@ def capture(system_arg, user_arg, **kwargs):
     return {"tiers": [{"id": 1, "tier": 1}]}
 
 
-with fake_chat_json(capture):
+with fake_coverage({}), fake_chat_json(capture):
     pipeline.run_tier_catalog(ORIENT, ARTICLE, entries(3), LOG)
 check("tier catalog: candidates reach the prompt as numbered report-name lines",
       "1. A1 Market\n2. A2 Market\n3. A3 Market" in capture.user, capture.user[:200])
 
-with fake_chat_json(capture):
+_cov = entries(2)
+with fake_coverage({_cov[0].news_id: "By Type (X, Y)"}), fake_chat_json(capture):
+    pipeline.run_tier_catalog(ORIENT, ARTICLE, _cov, LOG)
+check("tier catalog: a report's coverage follows its name; a report without coverage shows its name only",
+      "1. A1 Market: covers By Type (X, Y)\n2. A2 Market" in capture.user, capture.user[:200])
+
+with fake_coverage({}), fake_chat_json(capture):
     pipeline.run_tier_catalog(ORIENT, ARTICLE, entries(20), LOG)
 check("tier catalog: the whole candidate list is shown to the model",
       "15. A15 Market" in capture.user and "20. A20 Market" in capture.user, capture.user[:400])
 
-with fake_chat_json(capture):
+with fake_coverage({}), fake_chat_json(capture):
     pipeline.run_tier_catalog(ORIENT, ARTICLE, entries(20), LOG, limit=15)
 check("tier catalog: an explicit `limit` still caps what is shown",
       "15. A15 Market" in capture.user and "16." not in capture.user, capture.user[:400])
@@ -183,17 +199,17 @@ def check_call_kwargs(result_json):
 
 
 fn, seen = check_call_kwargs({"tiers": []})
-with fake_chat_json(fn):
+with fake_coverage({}), fake_chat_json(fn):
     pipeline.run_tier_catalog(ORIENT, ARTICLE, entries(2), LOG)
 check("tier catalog: the call is made as 'tier_catalog' at temperature 0.1",
       seen.get("call_name") == "tier_catalog" and seen.get("temperature") == 0.1, str(seen))
 
-with fake_chat_json(capture):
+with fake_coverage({}), fake_chat_json(capture):
     pipeline.run_tier_catalog(ORIENT, ARTICLE, entries(2), LOG)
 check("tier catalog: the prompt carries the article title, topic summary and bridge angle",
       "A Blog Title" in capture.user and "the topic" in capture.user and "the angle" in capture.user)
 
-with fake_chat_json(capture):
+with fake_coverage({}), fake_chat_json(capture):
     pipeline.run_tier_catalog(ORIENT, ARTICLE, entries(2), LOG)
 check("tier catalog: the prompt embeds all three tier definitions verbatim",
       all(phrase in capture.user for phrase in (
@@ -207,25 +223,25 @@ check("tier catalog: the prompt embeds all three tier definitions verbatim",
 OWN = {"topic_summary": "the topic", "bridge_angle": "the angle", "own_market": "Gamma Widget Market"}
 pool = [entry(1, "Widget Market"), entry(2, "Delta Widget Market"), entry(3, "Gamma Widget Market"), entry(4, "Other Market")]
 
-with fake_chat_json(recorded({"tiers": [{"id": 1, "tier": 1}, {"id": 2, "tier": 2}, {"id": 3, "tier": 0}, {"id": 4, "tier": 3}]})):
+with fake_coverage({}), fake_chat_json(recorded({"tiers": [{"id": 1, "tier": 1}, {"id": 2, "tier": 2}, {"id": 3, "tier": 0}, {"id": 4, "tier": 3}]})):
     out = pipeline.run_tier_catalog(OWN, ARTICLE, pool, LOG)
 check("own market: the exact-name report is first and tier 1 even when the model gave it tier 0",
       [(e.keyword, e.tier) for e in out][:2] == [("Gamma Widget Market", 1), ("Widget Market", 1)], str([(e.keyword, e.tier) for e in out]))
 check("own market: the other reports keep tier-then-rank order after it",
       [e.keyword for e in out] == ["Gamma Widget Market", "Widget Market", "Delta Widget Market", "Other Market"])
 
-with fake_chat_json(recorded({"tiers": [{"id": 3, "tier": 3}]})):
+with fake_coverage({}), fake_chat_json(recorded({"tiers": [{"id": 3, "tier": 3}]})):
     out = pipeline.run_tier_catalog(OWN, ARTICLE, pool, LOG)
 check("own market: tier 3 from the model is lifted to tier 1 and leads",
       (out[0].keyword, out[0].tier) == ("Gamma Widget Market", 1) and len(out) == 4, str([(e.keyword, e.tier) for e in out]))
 
-with fake_chat_json(boom):
+with fake_coverage({}), fake_chat_json(boom):
     out = pipeline.run_tier_catalog(OWN, ARTICLE, pool + [entry(5, "Z1 Market"), entry(6, "Z2 Market")], LOG)
 check("own market: the LLM-failure fallback also leads with the exact-name report",
       out[0].keyword == "Gamma Widget Market" and out[0].tier == 1, str([(e.keyword, e.tier) for e in out]))
 
 GUESS = {"candidate_markets": ["Gamma Widget Market, By Type", "Widget Market"]}
-with fake_chat_json(recorded({"tiers": [{"id": 1, "tier": 1}]})):
+with fake_coverage({}), fake_chat_json(recorded({"tiers": [{"id": 1, "tier": 1}]})):
     out = pipeline.run_tier_catalog(GUESS, ARTICLE, pool, LOG)
 check("own market: with no own_market the first candidate guess is the name",
       out[0].keyword == "Gamma Widget Market" and out[0].tier == 1)

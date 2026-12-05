@@ -130,11 +130,11 @@ BLOG TOPIC: {topic_summary}
 
 INTENDED BRIDGE ANGLE: {bridge_angle}
 
-CMI REPORT CANDIDATES (each is a numbered market research report):
+CMI REPORT CANDIDATES (each line: a number, the report's name, then what the report covers, taken from its table of contents):
 {candidates}
 
 RULES
-1. Judge each report by what its market IS, not by the words in its name.
+1. Judge each report by what it covers, never by the words in its name. Read its coverage to see what the report's market sells and to whom; a report whose name sounds like the blog topic but whose coverage describes something else is placed by what it covers.
 2. Tier 1, direct match: the market's core subject is the blog topic, or a market, product or technology the blog names directly. A report whose market is exactly the blog's subject is Tier 1.
 3. Tier 2, adjacent or structural match: the market is directly upstream, downstream, or a component or input of the blog topic.
 4. Tier 3, shared driver or end-use match: a different market driven by the same demand driver, regulation or end-use industry as the blog topic.

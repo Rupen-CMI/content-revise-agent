@@ -149,6 +149,37 @@ def catalog() -> tuple[CatalogEntry, ...]:
         raise
 
 
+def coverage(news_ids) -> dict[int, str]:
+    """What each report covers: its `subject` (title + segmentation) with the name, the "Global
+    Industry ..." suffix and the geography group removed, cut to 300 characters. Never raises."""
+    ids = [int(i) for i in news_ids]
+    if not ids:
+        return {}
+    try:
+        with _sqlite() as conn:
+            marks = ",".join("?" * len(ids))
+            rows = conn.execute(f"SELECT news_id, subject FROM reports WHERE news_id IN ({marks})", ids).fetchall()
+    except sqlite3.Error:
+        logging.getLogger(__name__).error("failed to read report coverage from catalog.sqlite", exc_info=True)
+        return {}
+    out: dict[int, str] = {}
+    for news_id, subject in rows:
+        text = (subject or "").split(" - Global Industry")[0]
+        text = re.sub(r"\s+", " ", text.replace("\xa0", " ")).strip()
+        m = re.match(r"[^,]*?, (By .*)$", text, flags=re.I)
+        if m:
+            text = m.group(1)
+        text = re.sub(r"(?:,\s*|\band\s+)?By (?:Geography|Region)\s*\([^)]*\)", "", text, flags=re.I)
+        text = re.sub(r"\s+", " ", text).strip(" ,")
+        if len(text) > 300:
+            window = text[:300]
+            cut = max(window.rfind(", "), window.rfind(")") + 1)
+            text = (window[:cut] if cut > 0 else window).rstrip(" ,") + "…"
+        if text:
+            out[news_id] = text
+    return out
+
+
 @lru_cache(maxsize=1)
 def categories() -> tuple[str, ...]:
     try:

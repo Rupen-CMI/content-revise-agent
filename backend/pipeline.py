@@ -486,7 +486,8 @@ def run_tier_catalog(
 ) -> list[reports.CatalogEntry]:
     """CALL: tier the catalog candidates against the blog topic (Tier 1 direct match, Tier 2
     adjacent/structural, Tier 3 shared driver — the definitions in prompts.TIER_CATALOG_USER),
-    with ONE LLM call over the whole candidate list (or its first `limit`). Returns the entries
+    with ONE LLM call over the whole candidate list (or its first `limit`). The model sees each
+    report's segment coverage, so it judges what a report covers, not its name. Returns the entries
     the model put in tier 1-3 (tier stamped on them via dataclasses.replace), ordered by tier then
     by their original match rank, followed by the reports the model left unanswered with tier=None
     (they still matched the market by name, so the editor sees them); tier 0 is dropped. The report
@@ -500,7 +501,11 @@ def run_tier_catalog(
         return []
     cands = list(candidates[:limit] if limit else candidates)
     own = _own_market_name(orient)
-    numbered = "\n".join(f"{i}. {c.keyword}" for i, c in enumerate(cands, 1))
+    covers = reports.coverage([c.news_id for c in cands])
+    numbered = "\n".join(
+        f"{i}. {c.keyword}: covers {covers[c.news_id]}" if c.news_id in covers else f"{i}. {c.keyword}"
+        for i, c in enumerate(cands, 1)
+    )
     try:
         result = llm.chat_json(
             prompts.TIER_CATALOG_SYSTEM, prompts.TIER_CATALOG_USER.format(
