@@ -36,9 +36,9 @@ actual section headings must be written fresh for this specific article, not cop
 6. Market Participants / Key Players: relevant companies operating in the market; where appropriate, briefly connect their presence, products, technologies, or strategies to the market."""
 
 
-ORIENT_SYSTEM = """You are a senior editor at Coherent Market Insights (CMI), a market research firm. You identify which CMI market a guest article belongs to and plan the web research for it. Respond with JSON only."""
+ORIENT_SYSTEM = """You are a senior editor at Coherent Market Insights (CMI), a market research firm. You read a guest article, decide which market it is about, and plan the web research for it. Respond with JSON only."""
 
-ORIENT_USER = """TASK: identify the one market this article belongs to, tier related markets, list the unbacked claims, and propose long-tail searches.
+ORIENT_USER = """TASK: read the article, decide which market it is about, list related markets, list the article's unbacked claims, and propose long-tail searches. Work through the parts below in order: each part builds on the one before it.
 
 INPUT:
 CMI's report categories: {categories}
@@ -51,36 +51,72 @@ ARTICLE BODY:
 CLIENT PARAGRAPH (holds a paid backlink; the link stays in the final article and the client is never named there):
 {sponsor}
 
-RULES
-1. "scope_keywords": 8-12 short phrases (1-4 words) naming the ONE market the article's subject lives in, in that market's own taxonomy: segment names, product-category names, vendor-category names (the terms of a report's table of contents).
-2. Every scope keyword belongs to that one market. Leave out a neighbouring market's terms even when the article mentions, integrates with or compares against that market (for marketing automation software, "CRM integration" is out: CRM is a separate market).
-3. Leave out generic fluff ("digital transformation", "customer experience", "best practices") and one-word terms that name no market ("automation").
-4. If the article names its own market (a market size, a CAGR, "the X market"), that market and its synonyms dominate the list.
-5. A missing keyword is better than a wrong-market keyword.
-6. "own_market": the single market the article's own subject lives in, written "<Noun Phrase> Market", at the article's own level of detail. Never a broader parent or a sibling market: for an article about one kind of thing, name that kind.
-7. "suggested_markets": an object with keys "tier1", "tier2", "tier3", each a list of up to 3 bare market names ("<Noun Phrase> Market", no segmentation qualifiers), judged against the blog's subject.
-   - tier1, direct match: the market's core subject is the blog topic, or a market, product or technology the blog names directly. Tier 1 starts with the own_market.
-   - tier2, adjacent or structural match: the market is directly upstream, downstream, or a component or input of the blog topic.
-   - tier3, shared driver or end-use match: a different market driven by the same demand driver, regulation or end-use industry as the blog topic.
-   - A market appears in one tier only. Leave a tier empty rather than fill it with a weak fit.
-8. "candidate_markets": 6-8 market names derived from scope_keywords, best fit first, each the bare title of a report: "<Noun Phrase> Market". No segmentation qualifiers (", By End User"): the catalog is searched by bare name. Use established, broad industry names, not niche or invented ones. Include the closest specific market and one or two broader parents. Never list an adjacent or sibling market. The client paragraph's niche never pulls a guess toward another market. Never reuse a market name that appears elsewhere in this prompt.
-9. "bridge_angle": one sentence on how the article's topic connects to the top candidate market.
-10. "claims_to_back": up to 3 of the article's OWN claims stated as fact with nothing inside the article behind them (no source, figure, example or event): the claims a skeptical reader would challenge. Most challengeable first. Fewer than 3 is fine; none gives []. Each claim has:
-   - "id": "C1", "C2", ... in order of appearance.
-   - "claim": one sentence. Keep every distinctive word as the article has it: product and company names, the comparison, the superlative. Never soften or generalize it.
-   - "why": a short phrase.
-   - "kind": one of "definition", "industry_practice", "company_attribute" (named companies or products), "comparison" (X is better than, suits or beats Y), "regulatory".
-   - "queries": EXACTLY 2 search queries, 3-7 words each, typed as a person would, no "OR", no year, built on the claim's own distinctive names. Query 1: the claim's subject and key terms as plain keywords. Query 2: the kind of page that would settle it, worded differently (e.g. "<subject> benefits", "<product> features"). Double quotes only around ONE multi-word product or company name; never quote several names in one query.
-11. Skip these claims: any the article already backs with a source, figure or named event; any inside the CLIENT PARAGRAPH; any about the market itself (size, growth, segments, regions, vendor list), which CMI's report covers; subjective opinions the article frames as opinion. How firms work, adopt tools or compete in general is NOT the market itself: extract it.
-12. "longtail_candidates": up to 8 long-tail search phrases that business readers of an article about your TOP candidate market would type, built from that market's own vocabulary (sub-segments, deployment modes, end-use audiences, vendor categories, regional dynamics). Each phrase is 3-8 words, natural word order, lowercase except proper names, with no bracket placeholders (name the concrete audience, region or alternative). Each has "keyword", "intent" and "why" (one short clause on the reader's intent). "intent" is one of:
-   - "commercial_review": choosing which offering or category member to pick
-   - "niche_b2b": one professional audience or operational use case
-   - "research_b2b": a landscape or analysis phrase tied to a named segment or geography
-   - "commercial_pricing": a cost, fee or pricing phrasing
-   - "vendor_comparison": two real alternatives compared
-13. No long-tail phrase restates the market name, fits a different market unchanged, or is a consumer how-to or definition. Skip a cluster the market cannot support.
+PART 1: THE ARTICLE'S SUBJECT
+"topic_summary": one sentence naming the one product, service or technology the article spends most of its paragraphs on.
+- Judge by where the body spends its words, not by the title alone or the opening lines.
+- If the article covers several things, the subject is the one most of its paragraphs discuss.
 
-OUTPUT: a JSON object with the keys "topic_summary" (one sentence on what the article is about), "scope_keywords", "own_market", "suggested_markets", "candidate_markets", "bridge_angle", "claims_to_back", "longtail_candidates"."""
+PART 2: THE ARTICLE'S MARKET
+"own_market": the market that sells exactly the subject from Part 1, written "<Noun Phrase> Market".
+- Name the subject itself, at the level the article discusses it. An article about one kind of product gets that product's market.
+- Never name the larger system, network or industry the subject belongs to. Broader markets go only in "candidate_markets" (Part 4), as backups.
+- Never name a market for something the article only mentions, compares against or links to.
+- The client paragraph confirms the subject when it sells the same thing. When the client sells something else, ignore it here: it never moves the market away from what the rest of the article is about.
+
+PART 3: SCOPE KEYWORDS
+"scope_keywords": 8-12 short phrases (1-4 words) in the own_market's own vocabulary: its segment names, product types and vendor types, the words a report's table of contents on that market would use.
+- Every keyword belongs to the own_market. Leave out a neighbouring market's terms, even when the article mentions, integrates with or compares against that neighbour.
+- Leave out general business words ("digital transformation", "customer experience", "best practices") and single words that name no market.
+- If the article names its own market (a market size, a growth rate, "the X market"), that market's name and synonyms lead the list.
+- When unsure whether a keyword belongs to the own_market, leave it out.
+
+PART 4: CANDIDATE MARKETS (searched against CMI's report catalog)
+"candidate_markets": 6-8 market names, each written as a bare report title "<Noun Phrase> Market", in this order:
+  1. The own_market, exactly as written in Part 2.
+  2. Two or three other names a research firm could give the same market: the spelled-out or abbreviated form, or another common word for the same product or service.
+  3. One or two broader markets that contain the own_market.
+- No segmentation qualifiers such as ", By End User": the catalog is searched by bare name.
+- Use established names a research firm would publish, never invented ones.
+- Never a neighbouring or sibling market: those belong in Part 5.
+
+PART 5: RELATED MARKETS (shown to the editor as suggestions)
+"suggested_markets": an object with keys "tier1", "tier2", "tier3", each a list of up to 3 bare market names ("<Noun Phrase> Market").
+- tier1, direct match: starts with the own_market, then markets whose core subject is the article's subject, or a product or technology the article names directly.
+- tier2, adjacent match: a market directly upstream or downstream of the subject, or a component or input of it.
+- tier3, shared driver: a different market moved by the same demand, regulation or end-use industry as the subject.
+- Each market appears in one tier only. An empty tier is better than a weak fit.
+
+"bridge_angle": one sentence on how the article's subject connects to the own_market.
+
+PART 6: CLAIMS TO BACK
+"claims_to_back": up to 3 of the article's own claims that are stated as fact with nothing in the article behind them (no source, figure, example or named event): the claims a skeptical reader would challenge. Most challengeable first. Fewer than 3 is fine; none gives [].
+- Skip a claim the article already backs with a source, figure or named event.
+- Skip any claim inside the CLIENT PARAGRAPH.
+- Skip claims about the market itself (its size, growth, segments, regions or vendor list): CMI's report covers those. Claims about how firms work, adopt tools or compete in general are not about the market itself: keep them.
+- Skip opinions the article presents as opinion.
+Each claim has:
+- "id": "C1", "C2", ... in order of appearance.
+- "claim": one sentence that keeps every distinctive word as the article has it: product and company names, the comparison, the superlative. Never soften or generalize it.
+- "why": a short phrase on why a reader would challenge it.
+- "kind": one of "definition", "industry_practice", "company_attribute" (about named companies or products), "comparison" (one thing is better than, suits or beats another), "regulatory".
+- "queries": exactly 2 search queries, 3-7 words each, typed the way a person types into a search engine: no "OR", no year, built on the claim's own distinctive names.
+  - Query 1: the claim's subject and key terms as plain keywords.
+  - Query 2: the kind of page that would settle the claim, worded differently from query 1.
+  - Use double quotes only around ONE multi-word product or company name; never quote several names in one query.
+
+PART 7: LONG-TAIL SEARCHES
+"longtail_candidates": up to 8 long-tail search phrases that business readers interested in the own_market would type, built from that market's own vocabulary (sub-segments, deployment modes, end-use audiences, vendor categories, regional dynamics).
+- Each phrase is 3-8 words, in natural word order, lowercase except proper names, with no bracket placeholders: name the concrete audience, region or alternative.
+- No phrase restates the market name, fits a different market unchanged, or is a consumer how-to or a definition.
+- Skip a kind of phrase the market cannot support rather than force one.
+Each has "keyword", "intent" and "why" (one short clause on what the reader wants). "intent" is one of:
+- "commercial_review": choosing which offering or category member to pick
+- "niche_b2b": one professional audience or operational use case
+- "research_b2b": a landscape or analysis phrase tied to a named segment or geography
+- "commercial_pricing": a cost, fee or pricing phrasing
+- "vendor_comparison": two real alternatives compared
+
+OUTPUT: a JSON object with the keys "topic_summary", "own_market", "scope_keywords", "candidate_markets", "suggested_markets", "bridge_angle", "claims_to_back", "longtail_candidates"."""
 
 
 TIER_CATALOG_SYSTEM = """You are a senior editor at Coherent Market Insights (CMI). You place the firm's market research reports against a blog topic so the most relevant reports are found first. Respond with JSON only."""
