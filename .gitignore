@@ -26,7 +26,9 @@ backend/runs/
 backend/.search_cache/
 backend/.keyword_cache/
 backend/catalog.sqlite
+backend/catalog.sqlite.bak*
 output/
+experiments/
 
 # --- generated or sample documents (client work product / scratch, not source)
 input_docs/
