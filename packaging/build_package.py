@@ -2,7 +2,9 @@
 
 What this produces (dist/cmi-blog-agent-<date>-<n>.zip):
   - backend/ with every .py module compiled to native .pyd extensions (Nuitka,
-    compiled for Python 3.12) -- no readable Python source ships
+    compiled for Python 3.12) -- no readable Python source ships. The
+    backend/topic_gap package is compiled into one topic_gap.pyd, and the saved
+    rival sitemaps backend/data/sitemaps/*.json ship as plain data
   - one compiled secrets module (backend/bpk) built from the local .env, so no
     secret is in any plaintext file. By default it holds the user's LLM-proxy
     token, NOT the DeepSeek key (--direct ships the key; see generate_bpk).
@@ -117,6 +119,10 @@ ROOT_EXCLUDE_GLOBS = ("*.docx", "*.xlsx", "*.md", "Revised_*")
 # Only these file kinds may remain under backend/ in the shipped package.
 BACKEND_ALLOWED_SUFFIX = {".pyd"}
 BACKEND_ALLOWED_NAMES = {"catalog.sqlite", "source_registry.json", "requirements.txt"}
+# backend sub-packages compiled each into ONE .pyd (source never ships), plus the
+# saved rival sitemaps (*.json) that ship as plain data under backend/.
+BACKEND_PACKAGES = ("topic_gap",)
+SITEMAPS_REL = Path("data") / "sitemaps"
 
 # DB drivers / packaging tooling: present in the build venv but never imported by
 # the packaged backend (it only uses catalog.sqlite; psycopg2 lives in
@@ -221,6 +227,14 @@ def run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
 
 def die(msg: str) -> None:
     raise SystemExit(f"[build] FATAL: {msg}")
+
+
+def sha256_dir(path: Path) -> str:
+    h = hashlib.sha256()
+    for f in sorted(path.glob("*.py")):
+        h.update(f.name.encode("utf-8"))
+        h.update(f.read_bytes())
+    return h.hexdigest()
 
 
 def sha256_file(path: Path) -> str:
@@ -545,6 +559,24 @@ def stage_backend_sources() -> None:
     shutil.copy2(BUILD / "req_pins.txt", STAGE / "backend" / "requirements.txt")
     for py in BACKEND.glob("*.py"):
         shutil.copy2(py, STAGE / "backend" / py.name)
+    for pkg in BACKEND_PACKAGES:
+        src_pkg = BACKEND / pkg
+        if not (src_pkg / "__init__.py").is_file():
+            die(f"backend/{pkg}/__init__.py missing")
+        dst_pkg = STAGE / "backend" / pkg
+        dst_pkg.mkdir(parents=True, exist_ok=True)
+        for py in src_pkg.glob("*.py"):
+            shutil.copy2(py, dst_pkg / py.name)
+    sm_src = BACKEND / SITEMAPS_REL
+    sm_files = sorted(sm_src.glob("*.json")) if sm_src.is_dir() else []
+    if not sm_files:
+        die("backend/data/sitemaps has no saved sitemaps -- run the app once on this machine "
+            "(or copy the folder) before building")
+    sm_dst = STAGE / "backend" / SITEMAPS_REL
+    sm_dst.mkdir(parents=True, exist_ok=True)
+    for f in sm_files:
+        shutil.copy2(f, sm_dst / f.name)
+    log(f"  staged {len(sm_files)} saved rival sitemaps")
 
 
 def read_env_file() -> dict[str, str]:
@@ -781,17 +813,65 @@ def compile_modules(venv_py: Path) -> None:
         for other in (PYDS / stem).iterdir():
             if other.is_dir() and other.name != h:
                 shutil.rmtree(other, ignore_errors=True)
+    for pkg in BACKEND_PACKAGES:
+        pkg_dir = STAGE / "backend" / pkg
+        h = sha256_dir(pkg_dir)
+        cached = PYDS / pkg / h
+        if cached.is_dir() and any(cached.glob("*.pyd")):
+            for pyd in cached.glob("*.pyd"):
+                shutil.copy2(pyd, out_dir / pyd.name)
+            log(f"  package {pkg}: cache hit ({h[:12]})")
+        else:
+            log(f"  nuitka --module package {pkg}")
+            # --nofollow-import-to=* would compile the package EMPTY (only __init__).
+            # Compiling from a folder holding ONLY the package keeps the other backend
+            # modules (config, llm, ...) out of the .pyd; they stay separate imports.
+            src_root = BUILD / "pkgsrc"
+            shutil.rmtree(src_root, ignore_errors=True)
+            shutil.copytree(pkg_dir, src_root / pkg,
+                            ignore=shutil.ignore_patterns("__pycache__"))
+            try:
+                r = run([
+                    venv_py, "-m", "nuitka", "--module", pkg,
+                    f"--include-package={pkg}",
+                    "--mingw64", "--assume-yes-for-downloads", "--lto=no",
+                    f"--output-dir={out_dir}",
+                    "--remove-output",
+                ], cwd=src_root)
+            finally:
+                shutil.rmtree(src_root, ignore_errors=True)
+            if r.returncode != 0:
+                die(f"nuitka failed on package {pkg} (exit {r.returncode}) -- see output above")
+            produced = [p for p in out_dir.glob("*.pyd")
+                        if p.name == f"{pkg}.pyd" or p.name.startswith(f"{pkg}.")]
+            if not produced:
+                die(f"no .pyd produced for package {pkg}")
+            cached.mkdir(parents=True, exist_ok=True)
+            for pyd in produced:
+                shutil.copy2(pyd, cached / pyd.name)
+            for other in (PYDS / pkg).iterdir():
+                if other.is_dir() and other.name != h:
+                    shutil.rmtree(other, ignore_errors=True)
+        # the .pyd replaces the package; its source must never ship
+        shutil.rmtree(pkg_dir, ignore_errors=True)
     log("compiled modules OK")
 
 
 def final_sweep() -> None:
-    """Nothing except .pyd modules, catalog.sqlite, source_registry.json and
-    requirements.txt may remain under backend/ -- no .py, .pyi, .pyc, .env,
+    """Nothing except .pyd modules (including the compiled topic_gap package),
+    catalog.sqlite, source_registry.json, requirements.txt and
+    data/sitemaps/*.json may remain under backend/ -- no .py, .pyi, .pyc, .env,
     __pycache__, build dirs, or dev junk from any earlier stage."""
     out_dir = STAGE / "backend"
+    keep_dirs = {out_dir / SITEMAPS_REL, out_dir / SITEMAPS_REL.parent}
+    sm_dir = out_dir / SITEMAPS_REL
     for p in sorted(out_dir.rglob("*"), reverse=True):
         if p.is_dir():
+            if p in keep_dirs:
+                continue
             shutil.rmtree(p, ignore_errors=True)
+            continue
+        if p.parent == sm_dir and p.suffix.lower() == ".json":
             continue
         if p.suffix.lower() in BACKEND_ALLOWED_SUFFIX or p.name in BACKEND_ALLOWED_NAMES:
             continue
@@ -884,9 +964,15 @@ def audit_stage() -> None:
             problems.append(f"backend/{required} missing")
     if mods == 0:
         problems.append("no .pyd modules in backend/")
+    sm_dir = backend / SITEMAPS_REL
+    if not (sm_dir.is_dir() and any(sm_dir.glob("*.json"))):
+        problems.append("backend/data/sitemaps has no sitemaps")
+    if not any(backend.glob("topic_gap*.pyd")):
+        problems.append("topic_gap .pyd missing")
     stray = sorted(p.relative_to(backend) for p in backend.rglob("*")
                    if p.is_file() and p.suffix.lower() not in {".pyd"}
-                   and p.name not in BACKEND_ALLOWED_NAMES)
+                   and p.name not in BACKEND_ALLOWED_NAMES
+                   and not (p.suffix.lower() == ".json" and p.parent == sm_dir))
     if stray:
         problems.append(f"stray backend files: {[str(s) for s in stray]}")
     pyfiles = [p.relative_to(backend) for p in backend.rglob("*")
