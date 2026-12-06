@@ -134,6 +134,8 @@ def decide(topics, results) -> list[dict]:
         ok = [r for r in rivals if r["relation"] != "unrelated"]
         ry = [r["source"] for r in ok if r["verdicts"].get(tid, {}).get("verdict") == "yes"]
         rp = [r["source"] for r in ok if r["verdicts"].get(tid, {}).get("verdict") == "partial"]
+        ry = list(dict.fromkeys(ry))
+        rp = [s for s in dict.fromkeys(rp) if s not in ry]
         if cv == "yes":
             status, reason = "dropped_cmi", "CMI's own report page already covers this topic."
         elif len(ry) >= 3:
@@ -143,7 +145,7 @@ def decide(topics, results) -> list[dict]:
             reason = (f"CMI does not cover it (verdict: {cv}) and only {len(ry)} rival(s) fully cover it"
                       f" ({len(rp)} partially).")
         t["coverage_summary"] = {"cmi": cv, "rivals_yes": ry, "rivals_partial": rp,
-                                 "rival_pages_checked": len(ok)}
+                                 "rival_pages_checked": len({r["source"] for r in ok})}
         t["status"], t["reason"] = status, reason
         full, part = len(ry), len(rp)
         if full <= 2 and part <= 1:

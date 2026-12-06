@@ -103,6 +103,8 @@ CHAIN_MODE = os.getenv("CHAIN_MODE", "topics").strip().lower()          # "topic
 TOPIC_RIVAL_MODE = os.getenv("TOPIC_RIVAL_MODE", "all").strip().lower()  # "fast", "sitemap", "browser" or "all"
 TOPIC_RIVAL_CACHE_DAYS = int(os.getenv("TOPIC_RIVAL_CACHE_DAYS", "30"))
 TOPIC_PICK_MAX = int(os.getenv("TOPIC_PICK_MAX", "4"))
+TOPIC_RIVAL_MIN_PAGES = int(os.getenv("TOPIC_RIVAL_MIN_PAGES", "3"))   # fewer rival pages than this -> also search sub-markets
+TOPIC_SUB_MARKETS_MAX = int(os.getenv("TOPIC_SUB_MARKETS_MAX", "3"))
 # Thinking for the topic engine's query labelling and topic grouping calls ("" = off). DeepSeek treats any effort value as
 # thinking on (temperature is then ignored). Note: the deployed proxy's allow-list must accept this field for client builds.
 TOPIC_REASONING_EFFORT = os.getenv("TOPIC_REASONING_EFFORT", "high").strip().lower()

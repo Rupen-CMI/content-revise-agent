@@ -13,9 +13,11 @@ def run_topics(market, context, cmi_report, logger, refresh=False, rival_mode=No
         text = coverage.cmi_page_text(cmi_report)
         if text:
             pages.append(("cmi", cmi_report.url, text))
-    rival_pages = rivals.find_rival_pages(market, mined["core"], mined["parents"], logger, rival_mode)
+    rival_pages = rivals.find_rival_pages(market, mined["core"], mined["parents"], logger, rival_mode,
+                                         segment_terms=cmi_report.segment_terms if cmi_report is not None else ())
     pages += [(p["host"], p["url"], p["text"]) for p in rival_pages]
     finder_by_host = {p["host"]: p["finder"] for p in rival_pages}
+    part_by_url = {p["url"]: p.get("part") for p in rival_pages}
     results = coverage.judge_all(
         market, topics, pages, logger,
         cache_path=mining.CACHE / mining.slugify(mined["core"]) / "coverage_cache.json")
@@ -27,7 +29,8 @@ def run_topics(market, context, cmi_report, logger, refresh=False, rival_mode=No
         "topics": topics, "screened_out": screened,
         "pages": [{"source": r["source"], "url": r["url"], "page_market": r.get("page_market"),
                    "relation": r.get("relation"),
-                   "finder": "cmi" if r["source"] == "cmi" else finder_by_host.get(r["source"], "fast")}
+                   "finder": "cmi" if r["source"] == "cmi" else finder_by_host.get(r["source"], "fast"),
+                   "part": part_by_url.get(r["url"])}
                   for r in results],
         "coverage": results, "phrases": mined["phrases"], "queries_total": len(mined["phrases"]),
         "queries_research": sum(1 for p in mined["phrases"] if p.get("kind") == "research"),
