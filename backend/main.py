@@ -1449,21 +1449,27 @@ def _step2_topics(run: RunState) -> dict:
     pick = run.topic_state.get("pick") or topic_engine.default_pick(result["topics"])
     by_id = {t["id"]: t for t in result["topics"]}
     picked = [by_id[i] for i in pick if i in by_id]
+    if not picked:
+        raise HTTPException(400, "Pick at least one topic first.")
     core = result["core"]
     timer = run.step2_timer = StageTimer(run.logger, "Evidence")
     warnings: list[str] = list(run.client_notes) + list(run.report_warnings)
+    growth = None
     try:
         if run.clients and config.CLIENT_REWRITE:
             with timer.stage("Client check"):
                 clients_mod.run_briefs(run.clients, run.report.name, run.logger)
             for c in run.clients:
                 warnings += [f"{c.host}: {n}" for n in clients_mod.brief_notes(c)]
+        with timer.stage("Growth reasons"):
+            growth = topic_evidence.growth_topic(run.fact_sheet, core, run.logger)
         with timer.stage("Topic web search"):
-            hits_by = topic_evidence.collect(picked, run.fact_sheet, core, run.logger)
+            hits_by = topic_evidence.collect(picked, run.fact_sheet, core, run.logger, growth=growth)
     except (PipelineError, LLMError, LiveFetchError) as e:
         raise _pipeline_failure(run.logger, "Evidence step", e)
     run.topic_state["picked"] = picked
     run.topic_state["hits"] = hits_by
+    run.topic_state["growth"] = growth
     run.topic_state.pop("items", None)
     seen: set[str] = set()
     flat = []
@@ -1492,8 +1498,18 @@ def _step3_topics(run: RunState) -> dict:
         raise HTTPException(400, "run the evidence step first")
     run.logger.info("STEP 3 (topic chain)")
     try:
-        all_topics = topic_evidence._topics_with_players(run.topic_state["picked"], run.fact_sheet, run.topic_state["result"]["core"])
+        all_topics = topic_evidence._topics_with_players(run.topic_state["picked"], run.fact_sheet, run.topic_state["result"]["core"],
+                                                        growth=run.topic_state.get("growth"))
         items = topic_evidence.select(all_topics, run.topic_state["hits"], run.report.name, run.logger)
+        have = {i["topic"] for i in items}
+        prefix = "No usable facts were found for the topic "
+        run.warnings = [w for w in run.warnings if not w.startswith(prefix)]
+        for t in run.topic_state["picked"]:
+            if t["id"] not in have:
+                run.warnings.append(f'{prefix}"{t.get("topic") or t["id"]}", so it was left out of the post.')
+        if not any(t["id"] in have for t in run.topic_state["picked"]):
+            raise PipelineError("No usable facts were found for any picked topic. Pick other topics or run the evidence step again.")
+        run.topic_state["picked"] = [t for t in run.topic_state["picked"] if t["id"] in have]
         run.plan_inputs = topic_evidence.build_inputs(
             run.report.name, run.fact_sheet, items, clients=run.clients if config.CLIENT_REWRITE else [])
     except (PipelineError, LLMError, LookupError) as e:
@@ -1510,21 +1526,25 @@ def _step3_topics(run: RunState) -> dict:
             "items_by_topic": counts, "warnings": run.warnings}
 
 
+def _spelling_keep(inp):
+    return spelling.keep_words(inp.market_name, *inp.terms, *(lt.get("keyword", "") for lt in inp.longtails),
+                               *(k for k, _ in inp.secondary_pool))
+
+
 def _step4_topics(run: RunState) -> dict:
     st = run.topic_state
     if not st.get("picked") or st.get("items") is None or run.plan_inputs is None:
         raise HTTPException(400, "Run the evidence and facts steps for the picked topics first.")
     try:
         w = topic_write.run_write(
-            run.report.name, run.report, run.plan_inputs, st["picked"], run.sponsor, run.logger)
+            run.report.name, run.report, run.plan_inputs, st["picked"], run.sponsor, run.logger,
+            growth=st.get("growth"))
     except (PipelineError, LLMError) as e:
         raise _pipeline_failure(run.logger, "Step 4", e)
     title, sections, faq = w["title"], w["sections"], w["faq"]
     st["faq_questions"] = [dict(q) for q in faq]
     variety = spelling.detect(" ".join(p.text for p in run.article.paragraphs))
-    inp = run.plan_inputs
-    keep = spelling.keep_words(inp.market_name, *inp.terms, *(lt.get("keyword", "") for lt in inp.longtails),
-                               *(k for k, _ in inp.secondary_pool))
+    keep = _spelling_keep(run.plan_inputs)
     sections, faq = spelling.apply(sections, faq, variety, keep)
     run.logger.info(f"[spelling] body and FAQ set to {variety} spelling (the guest article's own)")
     run.title, run.sections, run.faq = title, sections, faq
@@ -1741,6 +1761,8 @@ def _activate_report(run: RunState, kind: str) -> None:
     run.report_mode, run.report_warnings, run.warnings = tab["report_mode"], list(tab["warnings"]), list(tab["warnings"])
     run.fact_sheet_confirmed = False
     run.hits = run.selection = run.evidence = None
+    run.topic_state = {}
+    _reset_topic_downstream(run)
 
 
 def _reports_payload(run: RunState) -> dict:
@@ -2357,7 +2379,7 @@ def finalize(req: FinalizeRequest) -> dict:
             run.faq = topic_write.answer_faq(run.report.name, run.sections,
                                              [dict(q) for q in run.topic_state.get("faq_questions") or []], run.logger)
             variety = spelling.detect(" ".join(p.text for p in run.article.paragraphs))
-            _, run.faq = spelling.apply([], run.faq, variety)
+            _, run.faq = spelling.apply([], run.faq, variety, _spelling_keep(run.plan_inputs))
             result = topic_finalize.finalize(run, run.logger)
         else:
             result = pipeline.run_finalize(

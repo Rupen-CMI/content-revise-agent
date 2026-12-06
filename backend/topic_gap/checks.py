@@ -165,7 +165,9 @@ def run_topic_checks(title, title_basis, sections, faq, inp, report, sponsor, to
     results.append(CheckResult("Guest brand not mentioned outside the retained paragraph", not leaks, ", ".join(leaks)))
 
     body_words = checks._words(full.replace(SPONSOR_TOKEN, sponsor_text)) if sponsor_text else checks._words(full)
-    results.append(CheckResult("Length is 1,300-1,700 words (soft)", 1300 <= body_words <= 1700, f"{body_words} words"))
+    from topic_gap import write as _write
+    lo, hi = _write.body_range(len(topics or []))
+    results.append(CheckResult(f"Length is {lo:,}-{hi:,} words (soft)", lo <= body_words <= hi, f"{body_words} words"))
 
     # ---- topic checks
     topic_sections: dict[str, dict] = {}
