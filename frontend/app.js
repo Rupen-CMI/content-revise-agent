@@ -179,7 +179,6 @@ async function resumeRunIfAny() {
     run.reportMode = run.reportMode || null;
     run.topics = data.topics || null;
     run.topicsConfirmed = false;
-    run.topicsFilter = "recommended";
     if (data.sections && data.sections.length) {
       run.stage = "write_done";
       run.selection = data.selection;
@@ -2062,19 +2061,6 @@ function sectionHeading(key) {
 }
 
 // ---------------------------------------------------------------- Topics step (topics chain only)
-const TOPIC_FILTERS = [
-  ["recommended", "Recommended"], ["all", "All"], ["kept", "Kept"],
-  ["dropped_cmi", "Dropped – CMI"], ["dropped_rivals", "Dropped – rivals"], ["screened_out", "Screened out"],
-];
-
-function topicList(R) { return [...(R.topics || []), ...(R.screened_out || [])]; }
-
-function topicMatchesFilter(t, f) {
-  if (f === "all") return true;
-  if (f === "recommended") return !!t.recommended && t.status !== "screened_out";
-  return t.status === f;
-}
-
 async function runTopics(refresh) {
   const run = state.run;
   if (_runBusy() || !run) return;
@@ -2084,9 +2070,8 @@ async function runTopics(refresh) {
   try {
     const T = await apiPost("/topics", { run_token: run.token, refresh: !!refresh });
     run.topics = T;
-    run.topicsPick = (T.pick || []).slice();
-    run.topicsConfirmed = false;
-    run.stage = "topics_ready";
+    run.topicsConfirmed = true;
+    run.stage = "topics_done";
   } catch (e) {
     showError("Step 1 · MSTs (find topics)", e);
     run.stage = prev === "topics_pending" ? (run.chain_mode === "topics" ? "orient_done" : "reports_ready") : prev;
@@ -2126,96 +2111,29 @@ async function chooseCmi(useCmi) {
     render();
     return;
   }
-  run.topics = null; run.topicsPick = null; run.topicsConfirmed = false;
+  run.topics = null; run.topicsConfirmed = false;
   run.stage = prev;          // runTopics sets its own pending stage
   await runTopics(false);
 }
 
 document.getElementById("topics-cmi-yes-btn").addEventListener("click", () => chooseCmi(true));
 document.getElementById("topics-cmi-no-btn").addEventListener("click", () => chooseCmi(false));
-document.getElementById("topics-refresh-btn").addEventListener("click", () => runTopics(true));
-
-document.getElementById("topics-use-btn").addEventListener("click", async () => {
+document.getElementById("topics-continue-btn").addEventListener("click", async () => {
   const run = state.run;
   if (_runBusy() || !run || !run.topics || !run.topics.result) return;
-  const R = run.topics.result;
-  const ticked = new Set(run.topicsPick || []);
-  const ids = topicList(R).filter((t) => t.status !== "screened_out" && ticked.has(t.id)).map((t) => t.id);
-  if (ids.length < 1 || ids.length > 5) return;
-  try {
-    run.topics = await apiPost("/topics/choice", { run_token: run.token, topic_ids: ids });
-  } catch (e) { showError("Step 1 · MSTs (use these topics)", e); return; }
   run.topicsConfirmed = true;
   run.stage = "topics_done";
   await runEvidence(run.cmiDecision || "cmi");
 });
 
-const PHRASE_SOURCES = [["google", "Google autocomplete"], ["bing", "Bing autocomplete"]];
-
-function topicCardHtml(t, R, maxDemand, ticked) {
-  const screened = t.status === "screened_out";
-  const statusLabel = { kept: "Kept", dropped_cmi: "Dropped – CMI already covers it", dropped_rivals: "Dropped – rivals already cover it", screened_out: "Screened out" }[t.status] || t.status;
-  const cs = t.coverage_summary || {};
-  const demand = Number(t.demand) || 0;
-  const pct = maxDemand > 0 ? Math.max(2, Math.round((demand / maxDemand) * 100)) : 0;
-  const demandLabel = pct >= 66 ? "High" : pct >= 33 ? "Medium" : "Low";
-  const cmiMap = { no: ["No", "good"], partial: ["Partly", "mid"], yes: ["Yes", "bad"] };
-  const [cmiLabel, cmiCls] = cmiMap[cs.cmi] || ["Not checked", ""];
-  const covMap = { low: ["Low", "good"], medium: ["Medium", "mid"], high: ["High", "bad"] };
-  const [covLabel, covCls] = covMap[t.coverage_level] || ["Not checked", ""];
-  const dots = (R.coverage || []).filter((c) => c.relation !== "unrelated").map((c) => {
-    const v = ((c.verdicts || {})[t.id] || {}).verdict;
-    const cls = v === "yes" ? "yes" : v === "partial" ? "partial" : "";
-    return `<span class="rival-dot ${cls}" title="${escapeHtml(c.source || c.url || "")}${v ? ": " + escapeHtml(v) : ""}"></span>`;
-  }).join("");
-  const angleRaw = String(t.intel || "").replace(/_/g, " ");
-  const angle = angleRaw ? angleRaw.charAt(0).toUpperCase() + angleRaw.slice(1) : "—";
-  const why = screened ? (t.screen && t.screen.note) : (t.recommend_reason || t.reason);
-  const phraseList = (t.phrases || []).map((p) => (typeof p === "string" ? p : (p.phrase || ""))).filter(Boolean);
-  const engMap = {};
-  (R.phrases || []).forEach((d) => { if (d && d.phrase) engMap[d.phrase] = d.engines || []; });
-  const phrases = phraseList.map((p) => {
-    const eng = (t.phrase_engines && t.phrase_engines[p]) || engMap[p] || [];
-    const present = PHRASE_SOURCES.filter(([key]) => eng.includes(key));
-    const srcDots = present.map(([key]) => `<span class="src-dot src-${key}"></span>`).join("");
-    const sourceNames = present.length ? present.map(([, label]) => label).join(", ") : "unknown";
-    return `<span class="topic-phrase" title="Source: ${escapeHtml(sourceNames)}">${srcDots}${escapeHtml(p)}</span>`;
-  }).join("");
-  const legend = phrases ? `<div class="src-legend">` + PHRASE_SOURCES.map(([key, label]) => `<span class="src-legend-item"><span class="src-dot src-${key}"></span>${label}</span>`).join("") + `</div>` : "";
-  const quotes = (R.coverage || []).filter((c) => c.relation !== "unrelated").map((c) => {
-    const v = (c.verdicts || {})[t.id];
-    if (!v) return "";
-    const link = c.url ? `<a href="${escapeHtml(c.url)}" target="_blank" rel="noopener">${escapeHtml(c.source || c.url)}</a>` : escapeHtml(c.source || "");
-    return `<li>${link} <span class="option-caption">${escapeHtml(v.verdict || "")}</span>${v.quote ? `<span class="option-caption">&ldquo;${escapeHtml(v.quote)}&rdquo;${v.quote_ok === false ? " (quote not verified)" : ""}</span>` : ""}</li>`;
-  }).join("");
-  const details = (phrases || quotes) ? `<details><summary>Searched phrases (${phraseList.length})${quotes ? " and coverage" : ""}</summary>`
-    + legend
-    + (phrases ? `<div class="topic-phrases">${phrases}</div>` : "")
-    + (quotes ? `<p class="kv-label">Coverage by page</p><ul class="plain-list">${quotes}</ul>` : "") + `</details>` : "";
-  const isSel = ticked.has(t.id) && !screened;
-  const box = screened ? "" : `<input type="checkbox" class="topic-check" data-topic="${escapeHtml(t.id)}" ${isSel ? "checked" : ""}>`;
-  return `<div class="topic-card${isSel ? " selected" : ""}${screened ? " screened" : ""}" data-topic="${escapeHtml(t.id)}">
-    <div class="topic-head">${box}<div class="topic-head-text"><div class="topic-title">${escapeHtml(t.topic)}</div>${t.analyst_question ? `<p class="topic-question">${escapeHtml(t.analyst_question)}</p>` : ""}</div>${t.recommended ? `<span class="topic-rec">&#9733; Recommended</span>` : ""}</div>
-    <div class="topic-stats">
-      <div class="topic-stat"><span class="topic-stat-label">Search demand</span><div class="topic-demand" title="Demand ${escapeHtml(String(Math.round(demand * 10) / 10))}"><span style="width:${pct}%"></span></div><span class="topic-stat-value">${demandLabel}</span></div>
-      <div class="topic-stat"><span class="topic-stat-label">CMI covers</span><span class="topic-pill ${cmiCls}">${cmiLabel}</span></div>
-      <div class="topic-stat"><span class="topic-stat-label">Rival coverage</span><span class="topic-pill ${covCls}">${covLabel}</span><span class="topic-dots">${dots}</span><span class="topic-stat-sub">${(cs.rivals_yes || []).length} full · ${(cs.rivals_partial || []).length} partial of ${cs.rival_pages_checked ?? 0} pages</span></div>
-      <div class="topic-stat"><span class="topic-stat-label">Angle</span><span class="topic-stat-value">${escapeHtml(angle)}</span></div>
-    </div>
-    ${t.status !== "kept" ? `<p class="topic-status">${escapeHtml(statusLabel)}</p>` : ""}${why ? `<p class="topic-why">${escapeHtml(why)}</p>` : ""}${details}</div>`;
-}
 
 function renderTopicsPanel() {
   const run = state.run;
   const spinner = document.getElementById("topics-spinner");
-  const content = document.getElementById("topics-content");
-  const refreshBtn = document.getElementById("topics-refresh-btn");
   const T = run && run.topics;
   const R = T && T.result;
   const busy = !!run && run.stage === "topics_pending";
   spinner.hidden = !(busy || run?.stage === "pending");
-  refreshBtn.disabled = busy;
-  refreshBtn.hidden = !R;
   const yesBtn = document.getElementById("topics-cmi-yes-btn");
   const noBtn = document.getElementById("topics-cmi-no-btn");
   const listEl = document.getElementById("topics-cmi-list");
@@ -2243,48 +2161,18 @@ function renderTopicsPanel() {
     yesBtn.hidden = true;
     noBtn.disabled = true;
   }
-  if (!R || busy) { content.hidden = true; return; }
-  content.hidden = false;
-  if (!run.topicsPick) run.topicsPick = (T.pick || []).slice();
-  if (!run.topicsFilter) run.topicsFilter = "recommended";
-  const all = topicList(R);
-  const ticked = new Set(run.topicsPick);
-  const maxDemand = Math.max(0, ...all.map((t) => Number(t.demand) || 0));
-
-  document.getElementById("topics-summary").innerHTML =
-    `<span class="topics-summary-market">${escapeHtml(R.market || "")}</span>` +
-    `<span class="topics-stat"><strong>${escapeHtml(String(R.queries_total ?? 0))}</strong> searches found</span>` +
-    `<span class="topics-stat"><strong>${escapeHtml(String(R.queries_research ?? 0))}</strong> used for research</span>` +
-    `<span class="topics-stat"><strong>${(R.pages || []).length}</strong> rival pages checked</span>`;
-
-  const filters = document.getElementById("topics-filters");
-  filters.innerHTML = TOPIC_FILTERS.map(([key, label]) =>
-    `<button type="button" class="topics-pill${run.topicsFilter === key ? " active" : ""}" data-filter="${key}">${escapeHtml(label)} <span class="topics-pill-count">${all.filter((t) => topicMatchesFilter(t, key)).length}</span></button>`).join("");
-  filters.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { run.topicsFilter = b.dataset.filter; render(); }));
-
-  const shown = all.filter((t) => topicMatchesFilter(t, run.topicsFilter));
-  const list = document.getElementById("topics-list");
-  list.innerHTML = shown.length ? shown.map((t) => topicCardHtml(t, R, maxDemand, ticked)).join("") : `<p class="market-empty">No topics in this view.</p>`;
-  list.querySelectorAll(".topic-check").forEach((cb) => cb.addEventListener("change", () => {
-    const id = cb.dataset.topic;
-    const set = new Set(run.topicsPick);
-    if (cb.checked) set.add(id); else set.delete(id);
-    run.topicsPick = [...set];
-    renderTopicsPanel();
-  }));
-  list.querySelectorAll(".topic-card[data-topic]").forEach((card) => {
-    if (card.classList.contains("screened")) return;
-    card.addEventListener("click", (e) => {
-      if (e.target.closest("details, a, input")) return;
-      card.querySelector(".topic-check")?.click();
-    });
-  });
-
-  const valid = new Set(all.filter((t) => t.status !== "screened_out").map((t) => t.id));
-  const n = run.topicsPick.filter((id) => valid.has(id)).length;
-  document.getElementById("topics-count").textContent = `${n} picked`;
-  document.getElementById("topics-warn").textContent = (n >= 1 && n <= 5 && (n < 3 || n > 4) ? "Fewer than 3 or more than 4 topics is allowed, but 3-4 works best." : "") || "Pick 3-4 topics";
-  document.getElementById("topics-use-btn").disabled = n < 1 || n > 5;
+  document.getElementById("topics-chosen").hidden = !(run && R && !busy);
+  const chosenEl = document.getElementById("topics-chosen-list");
+  if (run && R && !busy) {
+    const byId = new Map((R.topics || []).map((t) => [t.id, t]));
+    const chosen = (T.pick || []).map((id) => byId.get(id)).filter(Boolean);
+    chosenEl.innerHTML = chosen.length
+      ? chosen.map((t) => `<div class="topic-card"><div class="topic-head"><div class="topic-head-text"><div class="topic-title">${escapeHtml(t.topic)}</div>${t.analyst_question ? `<p class="topic-question">${escapeHtml(t.analyst_question)}</p>` : ""}</div></div></div>`).join("")
+      : `<p class="market-empty">The agent found no topics for this market.</p>`;
+  } else {
+    chosenEl.innerHTML = "";
+  }
+  document.getElementById("topics-continue").hidden = !(run && ["topics_ready", "topics_done"].includes(run.stage));
 }
 
 function renderEvidencePanel() {
@@ -2424,9 +2312,10 @@ function renderEvidencePanel() {
   document.getElementById("step2-confirm-block").hidden = !isSearchDone;
 }
 
-// A topic's display name from the topics payload ("kp" is the fixed Key players topic).
+// A topic's display name from the topics payload ("kp" is the fixed Key players topic, "why" the Growth drivers topic).
 function topicNameById(id) {
   if (id === "kp") return "Key players";
+  if (id === "why") return "Growth drivers";
   const list = (state.run && state.run.topics && state.run.topics.result && state.run.topics.result.topics) || [];
   const t = list.find((x) => String(x.id) === String(id));
   return (t && (t.name || t.title || t.topic)) || String(id);

@@ -38,9 +38,7 @@ def run_topics(market, context, cmi_report, logger, refresh=False, rival_mode=No
     }
 
 
-def default_pick(topics, n=None) -> list[str]:
-    n = config.TOPIC_PICK_MAX if n is None else n
-
+def _candidates(topics) -> list[dict]:
     def demand(t):
         return t.get("demand") or 0
 
@@ -51,11 +49,22 @@ def default_pick(topics, n=None) -> list[str]:
         return _LEVEL.get(t.get("coverage_level"), 3)
 
     ordered = sorted([t for t in topics if t.get("recommended")], key=lambda t: -demand(t))
-    for verdicts in (("no", "unknown"), ("partial",)):
-        group = [t for t in topics if t.get("status") == "kept" and cmi(t) in verdicts]
-        ordered += sorted(group, key=lambda t: (level(t), -demand(t)))
-    ids = []
+    by_level = lambda t: (level(t), -demand(t))
+    by_demand = lambda t: -demand(t)
+    none, part = ("no", "unknown"), ("partial",)
+    for status, verdicts, key in (("kept", none, by_level), ("dropped_rivals", none, by_demand),
+                                  ("kept", part, by_level), ("dropped_rivals", part, by_demand)):
+        group = [t for t in topics if t.get("status") == status and cmi(t) in verdicts]
+        ordered += sorted(group, key=key)
+    out, seen = [], set()
     for t in ordered:
-        if t["id"] not in ids:
-            ids.append(t["id"])
-    return ids[:n]
+        if t["id"] not in seen:
+            seen.add(t["id"])
+            out.append(t)
+    return out
+
+
+def default_pick(topics, n=None) -> list[str]:
+    n = config.TOPIC_PICK_MAX if n is None else n
+    return [t["id"] for t in _candidates(topics)][:n]
+

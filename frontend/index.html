@@ -329,23 +329,16 @@
           <button class="btn btn-primary" id="topics-cmi-yes-btn" type="button">Proceed with the selected CMI report</button>
           <button class="btn btn-secondary" id="topics-cmi-no-btn" type="button">Proceed without CMI report</button>
         </div>
-        <p class="field-hint topics-cmi-note">Then the agent finds high-demand topics for this market that CMI and rival research firms do not cover. Pick 3-4 topics for the article.</p>
+        <p class="field-hint topics-cmi-note">Then the agent finds high-demand topics for this market that CMI and rival research firms do not cover and picks 3-4 of them for the article.</p>
       </div>
       <div class="spinner-block" id="topics-spinner" hidden>
         <i data-lucide="loader-circle" class="spin"></i>
-        <span>Finding topics: searching demand and checking what CMI and rival firms already cover (this can take several minutes)&hellip;</span>
+        <span>Finding topics: searching demand, checking what CMI and rival firms already cover, and picking the best 3-4 (this can take several minutes)&hellip;</span>
       </div>
-      <div id="topics-content" hidden>
-        <div class="topics-toolbar">
-          <div class="topics-summary" id="topics-summary"></div>
-          <button class="btn btn-secondary btn-small" id="topics-refresh-btn" type="button" hidden><i data-lucide="refresh-cw"></i> Refresh topics</button>
-        </div>
-        <div class="topics-filters" id="topics-filters"></div>
-        <div id="topics-list"></div>
-        <div class="topics-footer">
-          <div class="topics-footer-count"><span id="topics-count"></span><span class="field-hint" id="topics-warn"></span></div>
-          <button class="btn btn-primary" id="topics-use-btn" type="button" disabled>Use these topics</button>
-        </div>
+      <div id="topics-chosen" hidden>
+        <p class="kv-label topics-chosen-label">Topics the agent chose for this article</p>
+        <div id="topics-chosen-list"></div>
+        <div class="topics-actions" id="topics-continue"><button class="btn btn-primary" id="topics-continue-btn" type="button"><i data-lucide="arrow-right"></i> <span>Continue to Step 2 &middot; Evidence for MSTs</span></button></div>
       </div>
     </section>
 
