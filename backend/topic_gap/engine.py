@@ -2,7 +2,7 @@
 import config
 from topic_gap import coverage, mining, rivals
 
-_LEVEL = {"low": 0, "medium": 1, "high": 2}
+_LEVEL_RANK = {"low": 0, "medium": 0, "high": 1}
 
 
 def run_topics(market, context, cmi_report, logger, refresh=False, rival_mode=None) -> dict:
@@ -38,30 +38,18 @@ def run_topics(market, context, cmi_report, logger, refresh=False, rival_mode=No
     }
 
 
+# solid topics first (enough demand and more than one search phrase), then CMI not covering before CMI partly covering,
+# then not heavily covered by rivals before heavily covered, then kept before dropped_rivals, then demand
 def _candidates(topics) -> list[dict]:
-    def demand(t):
-        return t.get("demand") or 0
-
-    def cmi(t):
-        return (t.get("coverage_summary") or {}).get("cmi")
-
-    def level(t):
-        return _LEVEL.get(t.get("coverage_level"), 3)
-
-    ordered = sorted([t for t in topics if t.get("recommended")], key=lambda t: -demand(t))
-    by_level = lambda t: (level(t), -demand(t))
-    by_demand = lambda t: -demand(t)
-    none, part = ("no", "unknown"), ("partial",)
-    for status, verdicts, key in (("kept", none, by_level), ("dropped_rivals", none, by_demand),
-                                  ("kept", part, by_level), ("dropped_rivals", part, by_demand)):
-        group = [t for t in topics if t.get("status") == status and cmi(t) in verdicts]
-        ordered += sorted(group, key=key)
-    out, seen = [], set()
-    for t in ordered:
-        if t["id"] not in seen:
-            seen.add(t["id"])
-            out.append(t)
-    return out
+    cmi = lambda t: (t.get("coverage_summary") or {}).get("cmi")
+    demand = lambda t: t.get("demand") or 0
+    pool = [t for t in topics if t.get("status") in ("kept", "dropped_rivals") and cmi(t) != "yes"]
+    if not pool:
+        return []
+    thin = lambda t: demand(t) < config.TOPIC_MIN_DEMAND or len(t.get("phrases") or []) < 2
+    key = lambda t: (thin(t), 0 if cmi(t) in ("no", "unknown", None) else 1,
+                     _LEVEL_RANK.get(t.get("coverage_level"), 2), 0 if t.get("status") == "kept" else 1, -demand(t))
+    return sorted(pool, key=key)
 
 
 def default_pick(topics, n=None) -> list[str]:

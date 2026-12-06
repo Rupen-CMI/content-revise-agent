@@ -6,6 +6,14 @@ from concurrent.futures import ThreadPoolExecutor
 import llm, reports
 
 VERDICTS = ("yes", "partial", "no")
+def coverage_level(full: int, part: int) -> str:
+    """Rival coverage of one topic: only a rival page that answers the question counts fully; a partial answer counts a quarter."""
+    weight = full + part / 4
+    if full >= 3 or weight >= 3:
+        return "high"
+    return "low" if weight <= 1.5 else "medium"
+
+
 RELATIONS = ("same", "broader", "narrower", "adjacent", "unrelated")
 
 COVER_SYSTEM = (
@@ -147,14 +155,7 @@ def decide(topics, results) -> list[dict]:
         t["coverage_summary"] = {"cmi": cv, "rivals_yes": ry, "rivals_partial": rp,
                                  "rival_pages_checked": len({r["source"] for r in ok})}
         t["status"], t["reason"] = status, reason
-        full, part = len(ry), len(rp)
-        if full <= 2 and part <= 1:
-            level = "low"
-        elif full >= 3 or part >= 3 or full + part >= 4:
-            level = "high"
-        else:
-            level = "medium"
-        t["coverage_level"] = level
+        t["coverage_level"] = coverage_level(len(ry), len(rp))
 
     # recommendations: no CMI coverage at all + low rival coverage; every topic already comes from real searches, so demand
     # ranks the recommendations (the topic list is shown by demand) instead of removing half of them
