@@ -781,7 +781,7 @@ def cmi_link_placement(sections: list[dict], sponsor_text: str, market_name: str
 
 
 _REPORT_CITED_RE = re.compile(
-    r"\b(?:CMI|Coherent Market Insights)(?:['’]s)?\s+(?:own\s+)?(?:report|research|analysis|estimates?|data|forecasts?)\b"
+    r"\b(?:CMI|Coherent Market Insights)(?:['’]s)?\s+(?:own\s+)?(?:report|research(?!\s+team)|analysis|estimates?|data|forecasts?)\b"
     r"|\b(?:the|this|that)\s+(?:market\s+)?(?:report|research)\b"
     r"|\baccording to (?:the|this) (?:report|research|study)\b", re.I)
 

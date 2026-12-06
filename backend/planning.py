@@ -428,7 +428,10 @@ def title_problems(title: str, market_name: str, basis: list[str], known_ids) ->
         hard.append("it does not contain the full primary keyword")
     elif min(positions) > _TITLE_PRIMARY_START_MAX:
         hard.append(f"the primary keyword starts at character {min(positions)}, after the first {_TITLE_PRIMARY_START_MAX}")
-    if re.search(r"\d", t):
+    t_nums = t
+    for f in sorted(forms, key=len, reverse=True):
+        t_nums = re.sub(re.escape(f), " ", t_nums, flags=re.IGNORECASE)
+    if re.search(r"\d", t_nums):
         hard.append("it contains a figure (a title states the point in words; figures live in the body)")
     if any(re.search(rf"\b(?:and|&)\s+(?:the\s+)?{re.escape(f)}", t, re.IGNORECASE) for f in forms):
         hard.append("it joins another subject to the market with 'and'")
