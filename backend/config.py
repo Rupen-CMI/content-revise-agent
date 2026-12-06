@@ -102,6 +102,9 @@ SEARCH_CACHE_DIR = Path(os.getenv("CMI_SEARCH_CACHE_DIR") or (Path(__file__).par
 CHAIN_MODE = os.getenv("CHAIN_MODE", "topics").strip().lower()          # "topics" or "sections"
 TOPIC_RIVAL_MODE = os.getenv("TOPIC_RIVAL_MODE", "all").strip().lower()  # "fast", "sitemap", "browser" or "all"
 TOPIC_RIVAL_CACHE_DAYS = int(os.getenv("TOPIC_RIVAL_CACHE_DAYS", "30"))
+TOPIC_SITEMAP_REFRESH_DAYS = int(os.getenv("TOPIC_SITEMAP_REFRESH_DAYS", "30"))
+# Saved rival sitemaps (report URL lists per rival host); kept outside .topic_cache so clearing caches does not lose them.
+SITEMAP_DIR = Path(os.getenv("CMI_SITEMAP_DIR") or (Path(__file__).parent / "data" / "sitemaps"))
 TOPIC_PICK_MAX = int(os.getenv("TOPIC_PICK_MAX", "4"))
 TOPIC_RIVAL_MIN_PAGES = int(os.getenv("TOPIC_RIVAL_MIN_PAGES", "3"))   # fewer rival pages than this -> also search sub-markets
 TOPIC_SUB_MARKETS_MAX = int(os.getenv("TOPIC_SUB_MARKETS_MAX", "3"))

@@ -47,12 +47,15 @@ def _open(page, url) -> bool:
 
 
 def _sitemap_urls(page, host, logger) -> list[str]:
-    cache = sitemaps.CACHE_DIR / f"{host}.json"
+    cache = sitemaps.SAVE_DIR / f"{host}.json"
+    saved_urls = []
     if cache.exists():
         try:
             data = json.loads(cache.read_text(encoding="utf-8"))
-            if data.get("status") == "ok" and time.time() - float(data.get("saved", 0)) < config.TOPIC_RIVAL_CACHE_DAYS * 86400:
-                return data.get("urls", [])
+            if data.get("status") == "ok":
+                saved_urls = data.get("urls", [])
+                if time.time() - float(data.get("saved", 0)) < config.TOPIC_SITEMAP_REFRESH_DAYS * 86400:
+                    return saved_urls
         except Exception:
             pass
     domain = f"https://www.{host}.com"
@@ -86,10 +89,14 @@ def _sitemap_urls(page, host, logger) -> list[str]:
     urls = list(dict.fromkeys(u for u in urls if sitemaps._is_report(u)))
     if urls:
         try:
-            sitemaps.CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            sitemaps.SAVE_DIR.mkdir(parents=True, exist_ok=True)
             cache.write_text(json.dumps({"saved": time.time(), "status": "ok", "urls": urls}, ensure_ascii=False), encoding="utf-8")
         except Exception:
             pass
+        return urls
+    if saved_urls:
+        logger.info(f"[topic_gap] browser sitemap {host}: refresh got no URLs; using the saved list")
+        return saved_urls
     return urls
 
 

@@ -1,4 +1,4 @@
-"""Rival research firms' sitemaps: download once per host, cache, then find a market's report page by matching URL slugs."""
+"""Rival research firms' sitemaps: download once per host, save, refresh after TOPIC_SITEMAP_REFRESH_DAYS (keeping the saved list if the refresh fails), then find a market's report page by matching URL slugs."""
 import gzip
 import json
 import re
@@ -10,9 +10,8 @@ from urllib.parse import urlparse
 import httpx
 
 import config
-from topic_gap import mining
 
-CACHE_DIR = mining.CACHE / "_sitemaps"
+SAVE_DIR = config.SITEMAP_DIR
 BLOCKED_AGE_S = 7 * 86400
 MAX_DOCS = 200
 SKIP_HOSTS = {"researchandmarkets"}
@@ -120,28 +119,40 @@ def _fetch_host(host, logger) -> dict:
 
 
 def _host_data(host: str, logger) -> dict:
-    cache = CACHE_DIR / f"{host}.json"
-    if cache.exists():
+    path = SAVE_DIR / f"{host}.json"
+    saved, age = None, 0.0
+    if path.exists():
         try:
-            data = json.loads(cache.read_text(encoding="utf-8"))
-            age = time.time() - float(data.get("saved", 0))
-            if data.get("status") == "blocked":
-                if age < BLOCKED_AGE_S:
-                    return data
-            elif age < config.TOPIC_RIVAL_CACHE_DAYS * 86400:
-                return data
+            saved = json.loads(path.read_text(encoding="utf-8"))
         except Exception:
-            pass
+            saved = None
+    if saved:
+        age = time.time() - float(saved.get("saved", 0))
+        if saved.get("status") == "blocked" and age < BLOCKED_AGE_S:
+            return saved
+        if saved.get("status") == "ok" and age < config.TOPIC_SITEMAP_REFRESH_DAYS * 86400:
+            return saved
     try:
         data = _fetch_host(host, logger)
     except Exception as e:
         logger.warning(f"[topic_gap] sitemap {host}: {e}")
-        return {"status": "error", "urls": []}
-    try:
-        CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    except Exception:
-        pass
+        data = {"status": "error", "urls": []}
+
+    def write():
+        try:
+            SAVE_DIR.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        except Exception:
+            pass
+
+    if data.get("status") == "ok" and data.get("urls"):
+        write()
+        return data
+    if saved and saved.get("status") == "ok" and saved.get("urls"):
+        logger.info(f"[topic_gap] sitemap {host}: refresh got no URLs ({data.get('status')}); using the saved list from {int(age // 86400)} days ago")
+        return saved
+    if data.get("status") == "blocked":
+        write()
     return data
 
 
