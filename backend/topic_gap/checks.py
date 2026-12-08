@@ -9,6 +9,7 @@ import planning
 import subheads
 from checks import CheckResult
 from prompts import CMI_LINK_PATTERN, SPONSOR_TOKEN
+from topic_gap import keywords
 
 TOPIC_WORDS_MIN, TOPIC_WORDS_MAX = 180, 320
 _NUMBER_RE = re.compile(r"\d[\d,]*(?:\.\d+)?")
@@ -166,7 +167,7 @@ def run_topic_checks(title, title_basis, sections, faq, inp, report, sponsor, to
 
     body_words = checks._words(full.replace(SPONSOR_TOKEN, sponsor_text)) if sponsor_text else checks._words(full)
     from topic_gap import write as _write
-    lo, hi = _write.body_range(len(topics or []))
+    lo, hi = _write.body_total(inp, topics or [])
     results.append(CheckResult(f"Length is {lo:,}-{hi:,} words (soft)", lo <= body_words <= hi, f"{body_words} words"))
 
     # ---- topic checks
@@ -183,13 +184,18 @@ def run_topic_checks(title, title_basis, sections, faq, inp, report, sponsor, to
     def text_of(tid: str) -> str:
         return "\n".join(topic_sections[tid]["paragraphs"])
 
+    def heading_of(tid: str) -> str:
+        return str(topic_sections[tid].get("heading") or "")
+
     off = []
+    all_items = list(getattr(inp, "items", {}).values())
     for t in topics:
         if t["id"] in topic_sections:
             n = checks._words(text_of(t["id"]))
-            if not TOPIC_WORDS_MIN <= n <= TOPIC_WORDS_MAX:
-                off.append(f"{t['id']}: {n} words")
-    results.append(CheckResult(f"Topic sections are {TOPIC_WORDS_MIN}-{TOPIC_WORDS_MAX} words (soft)", not off, "; ".join(off)))
+            lo_t, hi_t = _write.topic_range(_write._fact_weight(all_items, t["id"]))
+            if not int(lo_t * 0.8) <= n <= int(hi_t * 1.15):
+                off.append(f"{t['id']}: {n} words (target {lo_t}-{hi_t})")
+    results.append(CheckResult("Topic sections fit their evidence length (soft)", not off, "; ".join(off)))
 
     items = list(getattr(inp, "items", {}).values())
     no_own = []
@@ -204,14 +210,22 @@ def run_topic_checks(title, title_basis, sections, faq, inp, report, sponsor, to
     results.append(CheckResult("Topic sections use their own evidence (soft)", not no_own,
                                "no own evidence figure in: " + ", ".join(no_own) if no_own else ""))
 
-    no_primary = [t["id"] for t in topics if t["id"] in topic_sections
-                  and not checks.keyword_used(text_of(t["id"]), market_name)]
-    results.append(CheckResult("Primary keyword in every topic section (soft)", not no_primary, ", ".join(no_primary)))
-
     no_phrase = []
     for t in topics:
-        phrases = t.get("phrases") or []
-        if t["id"] in topic_sections and phrases and not checks.keyword_used(text_of(t["id"]), phrases[0]):
-            no_phrase.append(f"{t['id']}: {phrases[0]!r}")
-    results.append(CheckResult("Main searched phrase in its topic section (soft)", not no_phrase, "; ".join(no_phrase)))
+        sec = keywords.secondary_for(t)
+        if t["id"] in topic_sections and sec and not (checks.keyword_used(text_of(t["id"]), sec)
+                                                       or checks.keyword_used(heading_of(t["id"]), sec)):
+            no_phrase.append(f"{t['id']}: {sec!r}")
+    results.append(CheckResult("Secondary keyword (main searched phrase) in its topic section (soft)", not no_phrase, "; ".join(no_phrase)))
+
+    longtails = [lt for lt in getattr(inp, "longtails", []) or [] if lt.get("keyword")]
+    if longtails:
+        missing = []
+        for lt in longtails:
+            tid, kw = lt.get("topic"), lt["keyword"]
+            if tid in topic_sections and not (checks.longtail_spans(text_of(tid), kw) or checks.keyword_words_in_sentence(text_of(tid), kw)):
+                missing.append(f"{tid}: {kw!r}")
+        results.append(CheckResult("Long-tail keyword in its topic section (soft)", not missing, "; ".join(missing)))
+        piles = checks.longtail_pile_notes(sections, [lt["keyword"] for lt in longtails], sponsor_text)
+        results.append(CheckResult("No long-tail keyword pasted as a pile of nouns (soft)", not piles, _cap(piles, 3)))
     return results

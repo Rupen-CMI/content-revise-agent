@@ -1,6 +1,8 @@
 """Evidence per picked topic: web searches driven by each topic's short search query and searched phrases, then one selection call per topic that keeps recent, sourced facts."""
 from __future__ import annotations
 
+import calendar
+import difflib
 import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -9,8 +11,11 @@ from datetime import datetime
 import external_reports
 import facts
 import llm
+import outside_sources
 import pipeline
 import planning
+import sentsplit
+from topic_gap import keywords, mining, passages
 
 
 def topic_queries(topic: dict, core: str) -> list[dict]:
@@ -19,12 +24,13 @@ def topic_queries(topic: dict, core: str) -> list[dict]:
     q = " ".join(str(topic.get("search_query") or "").split())
     if not q or len(q.split()) > 12:
         q = " ".join(f"{core} {topic.get('topic') or ''}".replace(",", " ").split())
-    out = [{"id": f"{tid}|q", "question": q, "section": "topic"}]
+    purpose = topic.get("analyst_question") or topic.get("topic") or q
+    out = [{"id": f"{tid}|q", "question": q, "section": "topic", "purpose": purpose}]
     if phrases:
-        phrase = str(phrases[0])
-        if core.lower() not in phrase.lower():
-            phrase = f"{core} {phrase}"
-        out.append({"id": f"{tid}|p", "question": phrase, "section": "topic"})
+        # The phrase as people searched it: topic words differ from the market's name, and gluing the
+        # name on makes engines return unrelated pages. The LLM pick step gets the market block as context.
+        phrase = " ".join(str(phrases[0]).split())
+        out.append({"id": f"{tid}|p", "question": phrase, "section": "topic", "purpose": purpose})
     return out
 
 
@@ -101,16 +107,21 @@ def growth_topic(fact_sheet: dict, core: str, logger: logging.Logger) -> dict | 
         return None
     logger.info(f"[topic-evidence] growth reasons: {labels}; queries: {queries}")
     return {"id": "why", "topic": "Growth drivers", "reasons": labels, "queries": queries,
-            "analyst_question": f"What recent developments show these causes of the {core} market's growth at work: {'; '.join(labels)}?"}
+            "analyst_question": f"What recent developments in the {core} market show these growth reasons at work: "
+                                + "; ".join(f"{n}. {l}" for n, l in enumerate(labels, 1)) + "?"}
 
 
 def _queries_for(topic: dict, core: str) -> list[dict]:
     if topic["id"] == "kp":
-        qs = [{"id": f"kp|{i}", "question": ph, "section": "topic"} for i, ph in enumerate(topic["phrases"])]
-        qs.append({"id": "kp|q", "question": topic["analyst_question"], "section": "topic"})
+        purpose = topic.get("analyst_question") or topic.get("topic") or ""
+        qs = [{"id": f"kp|{i}", "question": ph, "section": "topic", "purpose": purpose}
+              for i, ph in enumerate(topic["phrases"])]
+        qs.append({"id": "kp|q", "question": topic["analyst_question"], "section": "topic", "purpose": purpose})
         return qs
     if topic["id"] == "why":
-        return [{"id": f"why|{i}", "question": q, "section": "topic"} for i, q in enumerate(topic["queries"])]
+        purpose = topic.get("analyst_question") or topic.get("topic") or ""
+        return [{"id": f"why|{i}", "question": q, "section": "topic", "purpose": purpose}
+                for i, q in enumerate(topic["queries"])]
     return topic_queries(topic, core)
 
 
@@ -125,11 +136,15 @@ def _topics_with_players(topics: list[dict], fact_sheet: dict, core: str, growth
 
 
 def collect(topics: list[dict], fact_sheet: dict, core: str, logger: logging.Logger,
-            growth: dict | None = None) -> dict[str, list]:
+            growth: dict | None = None, scope=None, market=None) -> dict[str, list]:
     all_topics = _topics_with_players(topics, fact_sheet, core, growth)
+    block = mining._market_block(market or core, scope)
 
     def run(topic: dict) -> tuple[str, list]:
-        pool = pipeline.run_question_evidence(_queries_for(topic, core), logger)
+        questions = _queries_for(topic, core)
+        for q in questions:
+            q["market_block"] = block
+        pool = pipeline.run_question_evidence(questions, logger)
         seen: set[str] = set()
         kept = []
         for hits in pool.values():
@@ -138,7 +153,7 @@ def collect(topics: list[dict], fact_sheet: dict, core: str, logger: logging.Log
                     continue
                 seen.add(h.url)
                 host = external_reports.host_of(h.url)
-                if external_reports.is_research_host(host) or "coherentmarketinsights" in host:
+                if external_reports.is_rival_host(host) or "coherentmarketinsights" in host:
                     continue
                 kept.append(h)
         return topic["id"], kept[:10]
@@ -147,32 +162,71 @@ def collect(topics: list[dict], fact_sheet: dict, core: str, logger: logging.Log
         return dict(ex.map(run, all_topics))
 
 
-SELECT_SYSTEM = """You pick facts from web pages that help answer one analyst question about one market, for a market research blog.
+SELECT_SYSTEM = """You pick, from numbered passages of web pages, the facts that answer one analyst question about one market, for a market research blog, and you judge what each fact proves.
 
 Rules:
 - Return at most 6 facts.
-- Each fact is ONE sentence in your own words that keeps the source's exact figures, names and units.
-- Keep the country, state or city a fact applies to whenever the page names it: a law, program, price or count without its place is misleading.
-- Use only what the numbered page text says. Add nothing from memory.
-- Prefer facts with figures, named organisations, dates, deals, launches, regulations, adoption or pricing data.
-- Only facts dated within the 12 months before the given date.
-- Skip facts about other markets, unsourced opinions, advertising claims and negative framing of the market.
+- "quote": the page's own words that state the fact, copied exactly from one numbered passage, one or two consecutive sentences.
+- "text": one sentence that restates only what the quote says. Keep its figures, units, names, places, product names and scope exactly as the quote gives them. Never widen the scope: a part stays a part, a pilot stays a pilot, one product stays one product, a temporary measure stays temporary. Never attach a figure to a different subject than the quote attaches it to.
+- "about": the product, service, organisation or group the fact is about, in a few words.
+- "shows": at most 15 words on what this fact on its own directly shows about the analyst question. A note, never text to copy.
+- "link": "direct" when the fact is about this market's own products, services, buyers, providers or rules and shows something about the analyst question; "context" when it is about a wider industry, another market, a general trend or a policy that does not name this market's products or services, or when it relates to the question only loosely.
+- "event_date": when the event the fact describes happened, as the quote or the page states it, written "YYYY-MM-DD", "YYYY-MM" or "YYYY"; "" when the page does not say. The article's date in its header is never the event date.
+- Keep the country, state or city a fact applies to whenever the page names it.
+- Use only what the numbered passages say. Add nothing from memory.
+- An article marked "headline and search summary only" gives only its headline and summary: take nothing from it that they do not state.
+- Only facts whose event happened within the 12 months before the given date, or, when the page does not state the event date, from pages published within those 12 months.
+- Skip facts about other markets (a listed part of this market is not another market), unsourced opinions, advertising claims and negative framing of the market. Skip a fact whose plain meaning works against the market; never turn its meaning around.
 - Skip anything taken from market research firms' reports.
-- Give the publication or organisation the fact comes from as source_name.
-- Give the page number as hit.
+- "source_name": the publication or organisation the fact comes from. "passage": the id of the passage the quote comes from.
+{reason_rule}
+Then judge the facts together. "answers": "yes" when the direct facts together answer the analyst question, "partly" when they answer part of it, "no" when they do not answer it.
 
-Return JSON only: {"facts": [{"hit": int, "text": str, "date": "YYYY-MM" or "", "source_name": str}]}"""
+Return JSON only: {"facts": [{"passage": str, "quote": str, "text": str, "about": str, "shows": str, "link": "direct" or "context", "event_date": str, "source_name": str}], "answers": "yes" or "partly" or "no"}"""
+
+REASON_RULE = '- "reason": the number of the growth reason, from the analyst question, that this fact shows at work in this market. Leave out a fact that shows none of them.\n'
 
 _NUM_RE = re.compile(r"\d[\d,]*(?:\.\d+)?")
-_PAGE_CHARS = 2500
+_MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+           "November", "December")
 
 
-def _page_text(h) -> str:
-    return (h.excerpt or h.snippet or "")[:_PAGE_CHARS]
+def _norm(s: str) -> str:
+    s = str(s or "").lower().translate({0x2018: "'", 0x2019: "'", 0x201C: '"', 0x201D: '"', 0x2013: "-", 0x2014: "-"})
+    return " ".join(s.split())
 
 
-def _numbers_ok(text: str, h) -> bool:
-    hay = f"{h.title} {h.snippet} {h.excerpt}"
+def _quote_ok(quote: str, hay: str) -> bool:
+    """True when the quote is (nearly) word for word in the haystack text (the passage and its article title)."""
+    q = _norm(quote)
+    if not q:
+        return False
+    page = _norm(hay)
+    if len(q) >= 20 and q in page:
+        return True
+    qt, pt = re.findall(r"\w+", q), re.findall(r"\w+", page)
+    if not qt or not pt:
+        return False
+    m = difflib.SequenceMatcher(None, qt, pt, autojunk=False).find_longest_match(0, len(qt), 0, len(pt))
+    return m.size / len(qt) >= 0.85
+
+
+def _rival_context(quote: str, passage: str) -> str:
+    """The quote plus the passage sentence just before it (where an attribution usually sits); the quote alone when not found."""
+    q, nq = quote, _norm(quote)
+    if not nq:
+        return quote
+    prev = ""
+    for s in sentsplit.split(passage or ""):
+        ns = _norm(s)
+        if ns and (nq.startswith(ns) or ns.startswith(nq) or nq in ns):
+            return f"{prev} {q}".strip()
+        prev = s
+    return q
+
+
+def _numbers_ok(text: str, hay: str) -> bool:
+    """Every figure in the text (years aside) must appear in the haystack, normally the quote."""
     hay_nc = hay.replace(",", "")
     for m in _NUM_RE.findall(text):
         num = m.replace(",", "").rstrip(".")
@@ -185,57 +239,155 @@ def _numbers_ok(text: str, h) -> bool:
     return True
 
 
-def _select_topic(topic: dict, hits: list, market: str, today: datetime, logger: logging.Logger) -> list[dict]:
-    tid = topic["id"]
-    pages = []
-    for n, h in enumerate(hits, 1):
-        date = h.date.strftime("%Y-%m-%d") if h.date else ""
-        pages.append(f"[{n}] {h.title} | {h.source} | {date} | {h.url}\n{_page_text(h)}")
-    user = (f"Today's date: {today:%Y-%m-%d}\nMarket: {market}\nTopic: {topic.get('topic', tid)}\n"
-            f"Analyst question: {topic['analyst_question']}\n\nPages:\n\n" + "\n\n".join(pages))
+def _parse_event(value) -> tuple[datetime | None, str]:
+    """(last day of the period, precision) for "YYYY-MM-DD", "YYYY-MM" or "YYYY"; (None, "") otherwise."""
+    v = str(value or "").strip()
     try:
-        res = llm.chat_json(SELECT_SYSTEM, user, call_name="topic_evidence_select", logger=logger,
-                            temperature=0, max_tokens=2500)
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", v):
+            return datetime.strptime(v, "%Y-%m-%d"), "day"
+        if re.fullmatch(r"\d{4}-\d{2}", v):
+            d = datetime.strptime(v, "%Y-%m")
+            return d.replace(day=calendar.monthrange(d.year, d.month)[1]), "month"
+        if re.fullmatch(r"\d{4}", v):
+            return datetime(int(v), 12, 31), "year"
+    except ValueError:
+        pass
+    return None, ""
+
+
+def when_words(value: str) -> str:
+    """"2025-10-24" -> "24 October 2025", "2025-10" -> "October 2025", "2025" -> "2025", else ""."""
+    v = str(value or "").strip()
+    try:
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", v):
+            d = datetime.strptime(v, "%Y-%m-%d")
+            return f"{d.day} {_MONTHS[d.month - 1]} {d.year}"
+        if re.fullmatch(r"\d{4}-\d{2}", v):
+            d = datetime.strptime(v, "%Y-%m")
+            return f"{_MONTHS[d.month - 1]} {d.year}"
+    except ValueError:
+        return ""
+    return v if re.fullmatch(r"\d{4}", v) else ""
+
+
+MIN_DIRECT = 2
+MAX_CONTEXT = 2
+
+
+def _select_topic(topic: dict, hits: list, psg: list, market: str, today: datetime, logger: logging.Logger,
+                  scope: dict | None = None) -> list[dict]:
+    tid = topic["id"]
+    if not psg:
+        logger.info(f"[topic-evidence] {tid}: no source passages; topic dropped")
+        return []
+    by_pid = {str(p["pid"]).strip().upper(): p for p in psg}
+    groups: dict[int, list] = {}
+    for p in psg:
+        groups.setdefault(p["hit"], []).append(p)
+    pages = []
+    for hi, plist in groups.items():
+        p0 = plist[0]
+        d = p0.get("date")
+        date = d.strftime("%Y-%m-%d") if hasattr(d, "strftime") else ""
+        head = f"{p0['title']} | {p0['source']} | {date} | {p0['url']}"
+        if not p0.get("full"):
+            head += " | headline and search summary only"
+        pages.append("\n".join([head] + [f"({p['pid']}) {p['text']}" for p in plist]))
+    user = (f"Today's date: {today:%Y-%m-%d}\n{mining._market_block(market, scope)}\nTopic: {topic.get('topic', tid)}\n"
+            f"Analyst question: {topic['analyst_question']}\n\nPassages:\n\n" + "\n\n".join(pages))
+    system = SELECT_SYSTEM.replace("{reason_rule}", "")
+    if tid == "why":
+        system = (SELECT_SYSTEM.replace("{reason_rule}", REASON_RULE)
+                  .replace('"source_name": str}', '"source_name": str, "reason": int}'))
+    try:
+        res = llm.chat_json(system, user, call_name="topic_evidence_select", logger=logger,
+                            temperature=0, max_tokens=3000)
     except Exception as e:
         logger.warning(f"[topic-evidence] {tid}: selection call failed ({e}); no facts for this topic")
         return []
-    out, seen, dropped = [], set(), 0
-    for f in (res or {}).get("facts") or []:
-        try:
-            n = int(f.get("hit"))
-        except (TypeError, ValueError, AttributeError):
-            dropped += 1
+    res = res if isinstance(res, dict) else {}
+    if str(res.get("answers") or "").strip().lower() == "no":
+        logger.info(f"[topic-evidence] {tid}: the facts do not answer the question; topic dropped")
+        return []
+    now = today.replace(tzinfo=None)
+    out, context, seen = [], [], set()
+    drop = {"context": 0, "quote": 0, "numbers": 0, "sizing": 0, "rival": 0, "old": 0, "reason": 0, "other": 0}
+    for f in res.get("facts") or []:
+        if not isinstance(f, dict):
+            drop["other"] += 1
             continue
+        p = by_pid.get(str(f.get("passage") or "").strip().upper())
         text = str(f.get("text") or "").strip()
-        if not 1 <= n <= len(hits) or not text or text in seen:
-            dropped += 1
+        if p is None or not text or text in seen:
+            drop["other"] += 1
             continue
-        h = hits[n - 1]
-        if not _numbers_ok(text, h):
-            dropped += 1
+        h = hits[p["hit"]]
+        role = "direct" if str(f.get("link")).strip().lower() == "direct" else "context"
+        if role == "context" and tid in ("why", "kp"):
+            drop["context"] += 1
             continue
-        date = str(f.get("date") or "").strip()
-        try:
-            d = datetime.strptime(date, "%Y-%m")
-        except ValueError:
-            d = h.date.replace(tzinfo=None) if h.date else None
-            if d:
-                date = d.strftime("%Y-%m")
-        if d and (today.replace(tzinfo=None) - d).days > 365:
-            dropped += 1
+        quote = str(f.get("quote") or "").strip()
+        if not _quote_ok(quote, f"{p['title']} {p['text']}"):
+            drop["quote"] += 1
             continue
+        # The old section chain enforced both bans in code (pipeline._drop_market_sizing_facts / attributes_to_outside);
+        # the prompt rule alone let rival figures through.
+        if pipeline._MARKET_SIZING_RE.search(quote) or pipeline._MARKET_SIZING_RE.search(text):
+            drop["sizing"] += 1
+            continue
+        if (outside_sources.attributes_to_outside(_rival_context(quote, p["text"]))
+                or external_reports.is_rival_host(external_reports.host_of(h.url))
+                or outside_sources.mentions_rival_firm(quote) or outside_sources.mentions_rival_firm(text)):
+            drop["rival"] += 1
+            continue
+        if not _numbers_ok(text, quote):
+            drop["numbers"] += 1
+            continue
+        reason = None
+        if tid == "why":
+            r = f.get("reason")
+            if isinstance(r, bool) or not isinstance(r, int) or not 1 <= r <= len(topic.get("reasons") or []):
+                drop["reason"] += 1
+                continue
+            reason = r
+        event, precision = _parse_event(f.get("event_date"))
+        reported = h.date.replace(tzinfo=None) if h.date else None
+        ref = event or reported
+        if ref and (now - ref).days > 365:
+            drop["old"] += 1
+            continue
+        raw_event = _norm(f.get("event_date")) if event else ""
+        rep_month = reported.strftime("%Y-%m") if reported else ""
+        date = event.strftime("%Y-%m") if event and precision in ("day", "month") else rep_month
         seen.add(text)
-        out.append({"text": text, "url": h.url, "date": date, "source_name": str(f.get("source_name") or h.source or "")})
-    logger.info(f"[topic-evidence] {tid}: kept {len(out)}, dropped {dropped}")
+        (out if role == "direct" else context).append({"role": role, "text": text, "quote": quote, "shows": str(f.get("shows") or "").strip(),
+                    "about": str(f.get("about") or "").strip(), "url": h.url, "event_date": raw_event,
+                    "reported": rep_month, "date": date,
+                    "source_name": str(f.get("source_name") or h.source or ""), "reason": reason,
+                    "passage": p["text"], "title": p["title"]})
+    used = 0
+    if len(out) < MIN_DIRECT:
+        used = len(context[:MAX_CONTEXT])
+        out.extend(context[:MAX_CONTEXT])
+        drop["context"] += len(context) - used
+    else:
+        drop["context"] += len(context)
+    if not any(f["role"] == "direct" for f in out):
+        logger.info(f"[topic-evidence] {tid}: no direct fact; topic dropped")
+        return []
+    logger.info(f"[topic-evidence] {tid}: kept {len(out)}, context_used={used}, dropped: "
+                + ", ".join(f"{k}={v}" for k, v in drop.items()))
     return out
 
 
 def select(topics: list[dict], hits_by_topic: dict[str, list], market: str, logger: logging.Logger,
-           today: datetime | None = None) -> list[dict]:
+           today: datetime | None = None, scope: dict | None = None, anchors: list[str] | None = None) -> list[dict]:
     today = today or datetime.now()
     work = [t for t in topics if hits_by_topic.get(t["id"])]
+    ranked = passages.rank(work, hits_by_topic, market, logger, anchors=anchors)
     with ThreadPoolExecutor(4) as ex:
-        results = list(ex.map(lambda t: _select_topic(t, hits_by_topic[t["id"]], market, today, logger), work))
+        results = list(ex.map(lambda t: _select_topic(t, hits_by_topic[t["id"]], ranked.get(t["id"]) or [], market, today, logger, scope),
+                              work))
     items, n, seen_texts = [], 0, set()
     for t, facts_ in zip(work, results):
         for f in facts_:
@@ -244,17 +396,20 @@ def select(topics: list[dict], hits_by_topic: dict[str, list], market: str, logg
                 continue
             seen_texts.add(norm)
             n += 1
-            month = str(f.get("date") or "")[:7]
+            month = str(f.get("reported") or "")[:7]
             month = month if re.fullmatch(r"\d{4}-\d{2}", month) else ""
             name = (f.get("source_name") or "").strip() or "web"
             items.append({"id": f"E{n}", "kind": "evidence", "tags": [], "text": f["text"], "detail": "",
                           "source": f"{name}, {month}" if month else name, "origin": "topic", "historical": False,
                           "sections": {t["id"]}, "subsegment": None, "topic": t["id"], "url": f["url"],
-                          "date": f["date"]})
+                          "date": f["date"], "quote": f["quote"], "shows": f["shows"], "about": f["about"],
+                          "event_date": f["event_date"], "reported": f["reported"], "reason": f["reason"],
+                          "role": f.get("role") or "direct", "passage": f.get("passage", ""), "title": f.get("title", "")})
     return items
 
 
-def build_inputs(market_name: str, fact_sheet: dict, items: list[dict], clients=()) -> planning.PlanInputs:
+def build_inputs(market_name: str, fact_sheet: dict, items: list[dict], clients=(), topics=()) -> planning.PlanInputs:
+    kw = keywords.plan(topics, items)
     allitems: dict[str, dict] = {}
     for f in facts.flatten_fact_sheet(fact_sheet):
         allitems[f["id"]] = {**f, "tags": [], "detail": "", "sections": {"report_context"}}
@@ -262,7 +417,11 @@ def build_inputs(market_name: str, fact_sheet: dict, items: list[dict], clients=
         allitems[e["id"]] = e
     return planning.PlanInputs(
         market_name=market_name, intro_angle="", points=[], questions=[], items=allitems,
-        segments=[], terms=[], longtails=[], secondary_pool=[], subsegments=[],
+        segments=[], terms=[],
+        longtails=[{"id": f"L{n}", "keyword": k["longtail"], "topic": k["topic"], "intent": "topic", "fact": "", "why": ""}
+                   for n, k in enumerate((k for k in kw if k["longtail"]), 1)],
+        secondary_pool=[(k["secondary"], k["topic"]) for k in kw if k["secondary"]],
+        subsegments=[],
         clients=list(clients),
         link_report=fact_sheet.get("report_mode", "cmi") != "external",
         report_mode=fact_sheet.get("report_mode", "cmi"),

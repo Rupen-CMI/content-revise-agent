@@ -1,4 +1,4 @@
-"""Topic-mode writer: one call writes the whole post (title, opening, market snapshot, one section per picked topic, key players, conclusion, FAQ) from CMI report facts and per-topic evidence."""
+"""Topic-mode writer: one call writes the whole post (title, opening, market snapshot, one section per picked topic, key players, conclusion, FAQ) from per-topic evidence; the CMI report facts feed only the market snapshot."""
 from __future__ import annotations
 
 import logging
@@ -12,6 +12,7 @@ import market_names
 import prompt_rules
 import prompts
 import writer
+from topic_gap import keywords
 
 WRITE_TOPIC_SYSTEM = (
     "You write market research blog posts for Coherent Market Insights (CMI). You use only the facts the prompt hands you. "
@@ -19,9 +20,18 @@ WRITE_TOPIC_SYSTEM = (
 )
 
 _KEYWORDS = """KEYWORDS
-1. The market name is the primary keyword. It appears in the lead-in and once in every topic section, at most once per paragraph. The title is the one exception: it carries the market's name without the word Market (see the title rule).
-2. Each topic's main searched phrase appears once, naturally, in that topic's own section.
-3. The market's synonyms may replace the market name elsewhere."""
+1. The market name is the primary keyword. It appears in the lead-in and in the snapshot block, and in a topic section only where the sentence is about the market as a whole. It is never added to a sentence just to place it, and appears at most once per paragraph. The title is the one exception: it carries the market's name without the word Market (see the title rule).
+2. Each topic's main searched phrase is its secondary keyword. It appears once in that topic's own section, where it reads as natural prose: its words may change order and form and take joining words, or it may be the heading when written as a question.
+3. Each topic's long-tail keyword, where one is given, is placed the same way, in a different sentence from its secondary keyword. Its content words sit in one sentence that reads as ordinary prose. It is never pasted in as a run of nouns.
+4. When a keyword cannot be written as natural prose in that section, leave it out. Never bend a sentence, invent a claim or add a sentence to fit a keyword.
+5. A topic's secondary and long-tail keywords belong to its own section only (the title may still use TOPIC 1's main searched phrase); elsewhere say the idea in other words.
+6. The market's synonyms may replace the market name elsewhere."""
+
+_ACCURACY = """RULES: FACT ACCURACY
+1. Figures. Every figure comes from a listed fact, with its unit and year or period, and keeps the scope the fact gives it. At most two figures per sentence. Never calculate or describe multiples, ratios, differences or percentage changes between figures.
+2. Dates. Date an event only by when its fact says it happened. A fact whose event date is not stated gets no date, and its published month is never written as the date of the event. Write every date with the month's name in letters and the day and year in digits; never write a date as digits alone.
+3. Names and scope. Write every organisation, product, programme and law name exactly as the fact's source words write it. Keep each fact's actor, product, place, scope and time limits: a part is never the whole, a temporary measure is never permanent, an option is never a requirement.
+4. Evidence and inference. A fact supports only what its "shows" note says. Never stretch a fact to a different product, place, market or period, and never invent a requirement, cause, consequence, promise or guarantee that no fact states. CMI's reading of the facts is worded as an inference, follows from facts in the same block, adds no fact, and is never certainty or advice. A block with few facts stays short; it is never filled out with reasoning. A fact marked background only is stated with its own subject, as the setting around the market, and never as proof of a claim about this market."""
 
 
 def _title_rule(bare: str, full_name: str) -> str:
@@ -34,6 +44,20 @@ def _title_rule(bare: str, full_name: str) -> str:
 
 
 def _fact_line(item: dict) -> str:
+    quote = " ".join(str(item.get("quote") or "").split())
+    if item.get("kind") == "evidence" and quote:
+        from topic_gap.evidence import when_words
+        ev = when_words(item.get("event_date") or "")
+        rep_ = when_words(item.get("reported") or "")
+        shows = str(item.get("shows") or "").strip()
+        role = ("\n    role: background only (about a wider or neighbouring area, not this market itself)"
+                if item.get("role") == "context" else "")
+        psg = " ".join(str(item.get("passage") or "").split())
+        psg_line = ('    the source passage around it, for its date, subject and limits, never copied: "' + psg + '"\n'
+                    if psg and psg.lower() != quote.lower() else "")
+        return (f"- [{item['id']}] {item.get('text', '')} (happened: {ev or 'not stated, so state it with no date'}; "
+                f"published: {rep_ or 'undated'})\n    source's words, for accuracy only, never copied: \"{quote}\"\n"
+                f"{psg_line}    shows: {shows or '(not given)'}{role}")
     line = writer._fact_text(item)
     return line.replace(" [REQUIRED: state this figure in the section]", "")
 
@@ -81,11 +105,47 @@ def body_range(n_topics: int) -> tuple[int, int]:
     return 1300 - 260 * k, 1700 - 260 * k
 
 
+def topic_range(n_facts: int) -> tuple[int, int]:
+    """Word range of one topic section, by how many facts the topic has."""
+    if n_facts <= 1:
+        return 100, 140
+    if n_facts == 2:
+        return 140, 190
+    if n_facts == 3:
+        return 180, 240
+    return 220, 300
+
+
+def _fact_weight(items: list[dict], tid: str) -> int:
+    """Facts of one topic as the length rule counts them: direct facts whole, background facts half (rounded down)."""
+    own = [i for i in items if i.get("topic") == tid]
+    ctx = sum(1 for i in own if i.get("role") == "context")
+    return len(own) - ctx + ctx // 2
+
+
+def body_total(inp, topics) -> tuple[int, int]:
+    """Total body word range: the sum of the blocks the post actually has."""
+    items = list(inp.items.values())
+    has_snapshot, has_players = _blocks(inp)
+    lo, hi = 80, 150
+    if has_snapshot:
+        backed = any(i.get("topic") == "why" and (i.get("reason") or "reason" not in i) for i in items)
+        a, b = (150, 190) if backed else (100, 130)
+        lo, hi = lo + a, hi + b
+    if has_players:
+        lo, hi = lo + 120, hi + 160
+    lo, hi = lo + 80, hi + 120
+    for t in topics:
+        a, b = topic_range(_fact_weight(items, t["id"]))
+        lo, hi = lo + a, hi + b
+    return lo, hi
+
+
 def _blocks(inp) -> tuple[bool, bool]:
-    """(has_snapshot, has_players): whether the post has a CMI-report snapshot block and a key players block."""
+    """(has_snapshot, has_players): whether the post has a CMI-report snapshot block and a key players block (only key-player evidence feeds the latter, never the report)."""
     items = list(inp.items.values())
     has_snapshot = any("report_context" in (i.get("sections") or ()) for i in items)
-    has_players = any(i.get("topic") == "kp" or i.get("kind") == "players" for i in items)
+    has_players = any(i.get("topic") == "kp" for i in items)
     return has_snapshot, has_players
 
 
@@ -103,18 +163,26 @@ def build_prompt(market_name, report, inp, topics, sponsor, today=None, growth=N
                      "'CMI's report', 'the report', 'the research' or 'according to a report' (state each fact plainly, as the market's "
                      "own fact), and name no research firm.")
     items = list(inp.items.values())
-    report_facts = [i for i in items if "report_context" in (i.get("sections") or ())]
+    report_facts = [i for i in items if "report_context" in (i.get("sections") or ()) and not i.get("historical")]
     kp_facts = [i for i in items if i.get("topic") == "kp"]
     growth_facts = [i for i in items if i.get("topic") == "why"]
     labels = list((growth or {}).get("reasons") or [])
     has_snapshot, has_players = _blocks(inp)
     credit = "credited to CMI" if linked else "stated plainly, with no report, firm or source named"
-    if growth_facts and labels:
+    backed = []
+    for n, label in enumerate(labels, 1):
+        if any("reason" not in g for g in growth_facts):
+            backed.append((label, growth_facts))
+            break
+        own_g = [g for g in growth_facts if g.get("reason") == n]
+        if own_g:
+            backed.append((label, own_g))
+    if growth_facts and backed:
         snapshot_rule = ("snapshot: {\"heading\", \"paragraphs\", \"facts\"}, 150-190 words in one or two paragraphs. First the market's size, "
-                         "forecast and growth rate, from the report facts only, " + credit + ". Then why the market is growing: take the growth "
-                         "reasons listed under FACTS, name each in a few words of your own and back it with one of the growth evidence facts "
-                         "(its figure, organisation or date), saying in one clause how that fact adds to demand in this market. Never retell "
-                         "the report's own explanation of a reason. Leave out a reason that no growth evidence fact backs.")
+                         "forecast and growth rate, from the report facts only, " + credit + ". Then why the market is growing, only through "
+                         "the growth reasons listed under FACTS: name each in a few words of your own and state its facts as the events and figures themselves, "
+                         "as far as their source's words go. Never retell the report's own explanation of a reason, and never state how many "
+                         "reasons there are.")
     else:
         snapshot_rule = ("snapshot: {\"heading\", \"paragraphs\", \"facts\"}, 100-130 words: the market's size, forecast and growth, "
                          "from the report facts only, " + credit + ".")
@@ -124,15 +192,15 @@ def build_prompt(market_name, report, inp, topics, sponsor, today=None, growth=N
         "snapshot: null. There is no CMI report for this post, so it has no snapshot block and states no market size, forecast or growth figure.")
     shape_snapshot = ('  "snapshot": {"heading": "<heading>", "paragraphs": ["<paragraph>", "..."], "facts": ["<fact ids>"]},'
                       if has_snapshot else '  "snapshot": null,')
-    facts_snapshot = (f"CMI report facts (the snapshot's facts, and optional context for every block):\n{_fact_block(report_facts)}"
-                      + ("\n\nGrowth reasons (from the report; the snapshot explains them):\n" + "\n".join(f"- {l}" for l in labels)
-                         + "\n\nGrowth evidence facts (the snapshot only):\n" + _fact_block(growth_facts)
-                         if growth_facts and labels else "")
+    facts_snapshot = (f"CMI report facts (for the snapshot block only; no other block uses them):\n{_fact_block(report_facts)}"
+                      + ("\n\nGrowth reasons and the evidence for each (the snapshot only):\n"
+                         + "\n\n".join(f"Growth reason: {l}\n{_fact_block(g)}" for l, g in backed)
+                         if growth_facts and backed else "")
                       if has_snapshot else "CMI report facts: none (no CMI report is used for this post).")
     mode = writer.sponsor_mode(sponsor.text)
-    lo, hi = body_range(len(topics))
+    lo, hi = body_total(inp, topics)
     layout_kp = ("5. key_players: {\"heading\", \"paragraphs\", \"facts\"}, 120-160 words: two or three leading companies in prose "
-                 "(no bullet list), from the key-player facts and the report facts."
+                 "(no bullet list), from the key-player facts only."
                  if has_players else
                  "5. key_players: null. Neither the report nor the news names the market's companies for this post, so it has no key players block and names no company as a market leader.")
     shape_kp = ('  "key_players": {"heading": "<heading>", "paragraphs": ["<paragraph>", "..."], "facts": ["<fact ids>"]},'
@@ -140,22 +208,28 @@ def build_prompt(market_name, report, inp, topics, sponsor, today=None, growth=N
     facts_kp = f"Key-player facts (key players block):\n{_fact_block(kp_facts)}\n\n" if has_players else ""
 
     topic_blocks = []
+    lt_by_topic = {lt.get("topic"): lt["keyword"] for lt in getattr(inp, "longtails", []) or []}
     for n, t in enumerate(topics, 1):
         phrases = [str(p) for p in (t.get("phrases") or [])]
+        lt = lt_by_topic.get(t["id"])
+        sec = keywords.secondary_for(t)
+        skip = {sec, " ".join((lt or "").split())}
         own = [i for i in items if i.get("topic") == t["id"]]
         topic_blocks.append(
             f"TOPIC {n}\n"
             f"id: {t['id']}\n"
             f"topic: {t.get('topic', '')}\n"
             f"analyst question: {t.get('analyst_question', '')}\n"
-            f"main searched phrase: {phrases[0] if phrases else ''}\n"
-            f"other searched phrases (context): {'; '.join(phrases[1:5]) or '(none)'}\n"
+            f"length: {topic_range(_fact_weight(own, t['id']))[0]}-{topic_range(_fact_weight(own, t['id']))[1]} words\n"
+            f"main searched phrase (its secondary keyword): {sec}\n"
+            f"long-tail keyword: {lt or '(none)'}\n"
+            f"other searched phrases (context): {'; '.join([p for p in phrases if ' '.join(p.split()) not in skip][:4]) or '(none)'}\n"
             f"Facts for this topic:\n{_fact_block(own)}")
     ids = [t["id"] for t in topics]
     tmpl_topics = ",\n    ".join(
         f'{{"id": "{i}", "heading": "<heading>", "paragraphs": ["<paragraph>", "..."], "facts": ["<fact ids>"]}}' for i in ids)
 
-    rules = prompt_rules.render(skip=("primary", "keyword_topic", "keyword_slot", "keyword_scope", "length"))
+    rules = prompt_rules.render(skip=("primary", "keyword_topic", "keyword_slot", "keyword_scope", "length", "figures", "analysis"))
     return f"""Today's date is {today or date.today().isoformat()}.
 
 TASK
@@ -168,7 +242,7 @@ LAYOUT (in this order), returned as JSON
    Retained text and client rules:
 {client_block}
 3. {layout_snapshot}
-4. topics: one object per picked topic, in the given order: {{"id", "heading", "paragraphs", "facts"}}, 220-300 words each. The heading answers the reader's search: for about half of the topic headings (at least one) use a question as people search it; the others a short topic phrase. Write it from the market's side, never as a buyer's guide: open with a direct answer to the analyst question in the first two sentences, then support it with that topic's evidence facts (figures, dates, organisations' actions), tying each fact to what it shows about demand, spending, growth or competition in this market rather than only describing it, then say what it means for the providers, buyers or investors in the market. Never explain how the service works and never advise a single buyer. Use only that topic's facts plus the CMI report facts.
+4. topics: one object per picked topic, in the given order: {{"id", "heading", "paragraphs", "facts"}}, each as long as the length its topic block gives. The heading answers the reader's search: for about half of the topic headings (at least one) use a question as people search it; the others a short topic phrase. The section answers the analyst question with one claim, stated in its first two sentences and no more strongly than the topic's facts show. The rest of the section states the facts behind that claim, each as the event, figure or action itself and no further than its "shows" note, in the order that builds the case. Where facts differ in place, scale or date, keep them apart rather than adding them up into one trend. After the facts, the section may give CMI's reading of what they mean for the market in one or two sentences, worded as an inference. Write it from the market's side, never as a buyer's guide: never explain how a product or service works and never advise a single buyer. Use only that topic's facts; the CMI report facts belong to the snapshot alone.
 {layout_kp}
 6. conclusion: {{"heading", "paragraphs"}}, 80-120 words, no digits, restates no figure, its last sentence is a CMI analyst view.
 7. faq_questions: one question per picked topic, in the topic order. Each asks what a reader of market research wants to know about that topic in this market: the demand or spending it creates and how fast that is changing, who buys and why, which companies lead or compete, how prices are moving, what regulation or technology is changing, or the outlook. Never how something works, how to do something, or what one buyer or provider does or should do. Word it the way people type a question into Google: plain words, no jargon or acronyms the public would not use, 6 to 14 words, naming the topic's subject, ending with a question mark. No two questions ask the same thing, none repeats a topic heading word for word, and the post you write must answer each one with its facts. Write the questions only, no answers.
@@ -195,6 +269,7 @@ FACTS
 {chr(10).join(chr(10) + b for b in topic_blocks).lstrip()}
 
 {rules}
+{_ACCURACY}
 {_KEYWORDS}
 """
 
@@ -219,9 +294,8 @@ def retitle(title: str, basis: list, market_name: str, inp, topics: list[dict], 
     items = list(inp.items.values())
     blocks = []
     for n, t in enumerate(topics, 1):
-        phrases = [str(p) for p in (t.get("phrases") or [])]
         own = [i for i in items if i.get("topic") == t["id"]]
-        blocks.append(f"TOPIC {n}\ntopic: {t.get('topic', '')}\nmain searched phrase: {phrases[0] if phrases else ''}\n"
+        blocks.append(f"TOPIC {n}\ntopic: {t.get('topic', '')}\nmain searched phrase: {keywords.secondary_for(t)}\n"
                       f"Facts for this topic:\n{_fact_block(own)}")
     prompt = (f"The market: {full_name}\n\nThe post's current title fails these checks:\n- " + "\n- ".join(hard) +
               f"\nCurrent title: {title}\n\nWrite a new title. The title: {_title_rule(bare, full_name)}\n"
@@ -244,7 +318,7 @@ def retitle(title: str, basis: list, market_name: str, inp, topics: list[dict], 
     return title, basis
 
 
-def run_write(market_name, report, inp, topics, sponsor, logger, growth=None) -> dict:
+def run_write(market_name, report, inp, topics, sponsor, logger, growth=None, article_text: str = "") -> dict:
     prompt = build_prompt(market_name, report, inp, topics, sponsor, growth=growth)
     has_snapshot, has_players = _blocks(inp)
     written = llm.chat_json(WRITE_TOPIC_SYSTEM, prompt, temperature=0.3, call_name="write_topics", logger=logger,
@@ -303,7 +377,12 @@ def run_write(market_name, report, inp, topics, sponsor, logger, growth=None) ->
         logger.warning("[write_topics] inserting the sponsor placeholder as intro paragraph 2 so the paid link is not lost")
         sections = writer._force_sponsor_placeholder(sections)
 
-    raw_q = written.get("faq_questions") or []
+    from topic_gap import verify
+    src = verify.sources_text(inp, article_text)
+    sections = verify.fix_expansions(sections, src, logger)
+    sections = verify.verify_post(sections, inp, article_text, logger)
+
+    raw_q =written.get("faq_questions") or []
     kept: list[str] = []
     seen: set[str] = set()
     for q in raw_q if isinstance(raw_q, list) else []:
