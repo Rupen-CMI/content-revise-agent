@@ -155,7 +155,7 @@ rem this folder. Checked on every launch: instant and silent when it is already 
 rem (with progress) only when it is missing. Not fatal if it fails -- the app falls back to
 rem text matching -- so a missing connection doesn't stop you from starting.
 call :log "checking the language model"
-"%VENV_PY%" -c "import sys; sys.path.insert(0, r'%~dp0backend'); import reports; reports.ensure_embedding_model(say=print)"
+"%VENV_PY%" -c "import sys; sys.path.insert(0, r'%~dp0backend'); import reports; reports.ensure_embedding_model(say=print); reports.ensure_embedding_model(reports._PASSAGE_MODEL_NAME, say=print)"
 if errorlevel 1 (
     echo.
     echo WARNING: could not download the language model. The app will still run, but matching

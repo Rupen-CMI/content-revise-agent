@@ -4,6 +4,7 @@ import json
 import re
 import sqlite3
 import struct
+import threading
 from contextlib import closing
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -23,6 +24,10 @@ _null_logger.addHandler(logging.NullHandler())
 _null_logger.propagate = False
 
 _EMBED_MODEL_NAME = "BAAI/bge-large-en-v1.5"
+# Passage ranking (topic_gap/passages.py) embeds hundreds of sentences per run; the small model in
+# fp32 is ~100x faster on CPU than bge-large in fp16 and ranks as well.
+_PASSAGE_MODEL_NAME = "BAAI/bge-small-en-v1.5"
+_passage_embedder = None
 _embedder = None  # lazy singleton — loading the model (~7s) only happens if semantic match is used
 
 # The shipped report catalog (built by backend/scripts/export_catalog_sqlite.py from the
@@ -291,6 +296,30 @@ def _get_embedder():
         except Exception:
             logging.getLogger(__name__).warning("fp16 half() unavailable — keeping the fp32 embedder")
     return _embedder
+
+
+def _get_passage_embedder():
+    global _passage_embedder
+    if _passage_embedder is None:
+        from sentence_transformers import SentenceTransformer
+        try:
+            _passage_embedder = SentenceTransformer(_PASSAGE_MODEL_NAME, local_files_only=True)
+        except Exception:
+            ensure_embedding_model(_PASSAGE_MODEL_NAME)
+            _passage_embedder = SentenceTransformer(_PASSAGE_MODEL_NAME, local_files_only=True)
+        # No .half() here: fp16 on CPU is what made the large model so slow; fp32 is fast for the small one.
+    return _passage_embedder
+
+
+_embed_lock = threading.Lock()
+
+
+def embed(texts: list[str]):
+    """Unit-length float32 embeddings of the texts with the small passage model (one encode at a time)."""
+    import numpy as np
+    with _embed_lock:
+        vecs = _get_passage_embedder().encode(list(texts), normalize_embeddings=True, batch_size=32)
+    return np.asarray(vecs, dtype=np.float32)
 
 
 def match_markets_semantic_grouped(names: list[str], per_name: int = 3) -> list[list[tuple[float, CatalogEntry]]]:

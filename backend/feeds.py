@@ -879,6 +879,35 @@ def _best_excerpt(text: str, stems: set[str]) -> str:
     return out[:_EXCERPT_CHARS].rsplit(" ", 1)[0] if len(out) > _EXCERPT_CHARS else out
 
 
+def _structured_paragraphs(html: str) -> list[str]:
+    """The page's body paragraphs, quotes and list items in reading order; headings and tables are skipped."""
+    try:
+        from lxml import etree
+        x = trafilatura.extract(html, output_format="xml", include_comments=False, include_tables=False)
+        if not x:
+            return []
+        root = etree.fromstring(x.encode("utf-8"))
+        body = root.find("main") if root.find("main") is not None else root
+        res: list[str] = []
+
+        def walk(el) -> None:
+            tag = el.tag if isinstance(el.tag, str) else ""
+            if tag in ("head", "table"):
+                return
+            if tag in ("p", "quote", "item"):
+                t = re.sub(r"\s+", " ", "".join(el.itertext())).strip()
+                if t:
+                    res.append(t)
+                return
+            for c in el:
+                walk(c)
+
+        walk(body)
+        return res
+    except Exception:
+        return []
+
+
 class ExcerptReader:
     """Reads the article pages of hits (politely) and stores an excerpt on hit.excerpt. Pages can be read as the hits arrive
     (start), while the sequential Bing queries are still running, and `finish` then reads whatever was not started and waits
@@ -922,6 +951,8 @@ class ExcerptReader:
             if len(text.split()) < _EXCERPT_MIN_WORDS:
                 self._stats["thin"] += 1
                 return
+            # headings, tables and menus are left out by the page's own structure
+            h.paragraphs = _structured_paragraphs(r.text[:_MAX_PAGE_BYTES]) or [p.strip() for p in text.split("\n") if p.strip()]
             h.excerpt = _best_excerpt(text, self._stems)
             self._stats["ok"] += 1
         except Exception:
