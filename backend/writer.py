@@ -842,8 +842,7 @@ def strip_untraced_figures(sections: list[dict], inp: planning.PlanInputs, spons
     import checks
     allowed: set[str] = set(extra_allowed)     # the canvas passes the figures the editor typed
     for i in inp.items.values():
-        allowed |= checks._fact_numbers_with_words(i["text"]) | checks._fact_numbers_with_words(i.get("detail", ""))
-        allowed |= checks._fact_numbers_with_words(i.get("source", ""))
+        allowed |= checks.item_numbers(i)
         for pt in inp.points:
             allowed |= checks._fact_numbers_with_words(pt["text"])
         allowed |= checks._fact_numbers_with_words(sponsor_text) | checks._fact_numbers_with_words(inp.market_name)
@@ -1126,6 +1125,7 @@ def strip_outside_sources(sections: list[dict], inp: planning.PlanInputs, logger
     ", X reported", "(X, 2026)", "a survey by X") is cut and the sentence stays; a sentence that names a source in a way that cannot
     be cut (a subject-verb citation, a research firm's name written into the sentence) goes, with the sentences that refer to it,
     exactly like the other strips. A company that is the actor of its own development stays named (outside_sources.allowed_names).
+    A sentence crediting a rival research firm is removed whole (cutting only the name would leave the rival's figure in the post).
     A sentence that carries a link is cleaned where it can be and never removed. Like strip_repeat_evidence, the strip never takes a
     section's evidence wholesale: when the removals would leave a market section without its every evidence citation, the sentences
     stay for the check to report."""
@@ -1155,6 +1155,9 @@ def strip_outside_sources(sections: list[dict], inp: planning.PlanInputs, logger
                     for i, sent in enumerate(kept):
                         text, dropped, names = outside_sources.clean_sentence(sent, allowed, srcs, keep=_holds_link(sent),
                                                                               regulatory_ok=named, own=own)
+                        if (names and not dropped and not _holds_link(sent)
+                                and any(outside_sources.firm_shaped(n) or outside_sources.rival_brand(n) for n in names)):
+                            dropped = True    # cutting only a rival's name would leave its figure in the post
                         if names and not dropped and text != sent:
                             cut.append(f"{names[0]} (in: {sent[:90]})")
                         if dropped and drop:

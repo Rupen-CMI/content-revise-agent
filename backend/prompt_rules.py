@@ -38,12 +38,12 @@ _RULES: dict[str, tuple[str, str, str]] = {
     "facts_only": ("FACTS AND SOURCES", "Only listed facts", (
         "State only the facts listed for a section. Never add a figure, company detail or claim that no listed fact supports. A section "
         "with few facts stays short. The \"Purpose\" line and the transition's \"It must do\" line are notes on what the reader learns: never a source of facts and never text to copy; write those ideas in your own sentences. Never mention the "
-        "writing process (\"the facts\", \"the plan\", what is missing or not found). Leave out what you cannot support, silently.")),
+        "writing process or its material (\"the facts\", \"the evidence\", \"the sources\", \"the plan\", what a fact shows, what is missing or not found). Leave out what you cannot support, silently.")),
     "credit": ("FACTS AND SOURCES", "SOURCE POLICY", (
         "Name CMI (\"CMI\", \"CMI's report\") only for facts marked (CMI report). Name a public regulatory or official-statistics body "
         "only for a fact marked \"source to name: <name>\", and only that name. Name no other source: no outlet, news site, research firm, "
         "association, consultancy, data provider, website or survey brand. Never write \"according to\", \"reported by\", \"data from\" "
-        "or \"a ... survey\" with an outside name. A company or body may appear as the actor of its own development; that is not naming a source. Give a news item's month. A fact with no named source is stated plainly "
+        "or \"a ... survey\" with an outside name. A company or body may appear as the actor of its own development; that is not naming a source. Date a news item by when its fact says the event happened.A fact with no named source is stated plainly "
         "as a fact about the market and never credited to CMI. Never give a fact an actor it does not list. Never write \"reported\", \"reportedly\", "
         "\"as reported\" or \"according to reports\", even with no name: state the development itself.")),
     "figures": ("FACTS AND SOURCES", "FIGURE POLICY", (
@@ -82,7 +82,7 @@ _RULES: dict[str, tuple[str, str, str]] = {
         "Interpretation points in the market's favour: demand, opportunity, adoption, advantage. " + _NEGATIVE_VOCAB + " These words "
         "are banned even inside a positive sentence: say the favourable outcome directly. When a listed fact itself "
         "contains one of them, state only its favourable side in other words, or leave that part out. A scope limit a fact states (a "
-        "pilot, a sample size, one region) is kept as neutral scope, never framed as a weakness.")),
+        "pilot, a sample size, one region) is kept as neutral scope, never framed as a weakness. Never reverse what a fact shows to make it favourable: leave such a fact out.")),
     "specificity": ("ANALYSIS", "Specificity", (
         "Write about this market, not the wider industry. Name the segment, buyer type or service line in the facts' own terms. Rewrite "
         "any sentence that would fit an article on the wider industry.")),
@@ -94,7 +94,7 @@ _RULES: dict[str, tuple[str, str, str]] = {
     # ---- LANGUAGE
     "voice": ("LANGUAGE", "Voice and register", (
         "Write in formal market-research language, third person, consistent throughout. Use precise, specific verbs; market actors (providers, buyers, regulators, institutions) are the subjects. "
-        "No contractions, slang, hype, calls to action or \"you\". Use sector terms correctly and spell out an abbreviation at first use. "
+        "No contractions, slang, hype, calls to action or \"you\". Use sector terms correctly. Spell out an abbreviation only when a listed fact or the report spells it out; otherwise write it as given. "
         "Where a fact gives no figure, stay qualitative but exact: name the segment, buyer or mechanism; avoid big, huge, boom, a lot, "
         "very, \"a major shift\", \"significant growth\", \"plays a key role\". A bullet is one or two complete sentences.")),
     "sentences": ("LANGUAGE", "Sentence length", (
@@ -109,8 +109,7 @@ _RULES: dict[str, tuple[str, str, str]] = {
         "Each sentence builds on the previous one or two. Never open a sentence with a pointing word (\"this\", \"that\", \"these\", "
         "\"those\", \"such\") or with \"it\" or \"they\" followed by a verb such as means, shows or suggests: open with the noun "
         "itself, named again. Inside a sentence, use a term, company, figure, abbreviation or pointing word only if its referent "
-        "appeared in the previous two sentences or the heading; otherwise name it again. Open a paragraph with its claim "
-        "and close on the implication.")),
+        "appeared in the previous two sentences or the heading; otherwise name it again. Open a paragraph with its claim.")),
     "active": ("LANGUAGE", "Active voice", (
         "Make the actor the subject with a concrete verb. Use the passive only when the actor is unknown or unimportant (at most one "
         "sentence in six). Name a firm, institution or group as the actor, not an abstract noun.")),

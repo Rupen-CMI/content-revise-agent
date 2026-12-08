@@ -71,7 +71,13 @@ RESEARCH_HOSTS = (
     "businessresearchinsights.com", "polarismarketresearch.com", "straitsresearch.com", "marketresearchfuture.com",
     "imarcgroup.com", "technavio.com", "statista.com", "expertmarketresearch.com", "maximizemarketresearch.com",
     "databridgemarketresearch.com", "reportsanddata.com", "skyquestt.com", "factmr.com",
-    "persistencemarketresearch.com",
+    "persistencemarketresearch.com", "cognitivemarketresearch.com", "credenceresearch.com", "custommarketinsights.com",
+    "industryarc.com", "pristinemarketinsights.com", "researchnester.com", "thebusinessresearchcompany.com",
+)
+# Analyst houses whose product is market sizes, forecasts and rankings.
+ANALYST_HOSTS = (
+    "gartner.com", "idc.com", "forrester.com", "cbinsights.com", "ibisworld.com", "emarketer.com", "euromonitor.com",
+    "frost.com", "omdia.com", "canalys.com", "counterpointresearch.com", "mintel.com",
 )
 
 
@@ -79,6 +85,12 @@ def is_research_host(host: str) -> bool:
     """True when `host` itself, or any subdomain of it, is one of the research-firm hosts."""
     host = (host or "").lower().removeprefix("www.")
     return any(host == h or host.endswith("." + h) for h in RESEARCH_HOSTS)
+
+
+def is_rival_host(host: str) -> bool:
+    """A research-firm host or an analyst-house host (or a subdomain of either)."""
+    host = (host or "").lower().removeprefix("www.")
+    return is_research_host(host) or any(host == h or host.endswith("." + h) for h in ANALYST_HOSTS)
 
 
 def _repeat_run_cut(title: str) -> int | None:

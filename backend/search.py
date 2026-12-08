@@ -71,9 +71,11 @@ _JUNK_ANY_TITLE_RE = re.compile(
 _HUB_TITLE_RE = re.compile(
     r"\b(home ?page|company profile|session details|the home of|coverage of|search results|all (articles|news))\b"
     r"|\blatest\b.{0,40}\bnews\b|\bnews (and|&) (insights|analysis|updates)\b"
-    r"|^[^|–]{0,60}\bnews\b\s*[|–-]|\bthe best\b.{0,60}\b(in|for) 20\d\d\b",
+    r"|^[^|–]{0,60}\bnews\b\s*[|–-]",
     re.IGNORECASE,
 )
+# Buyer-guide listicles ("The Best X for 2026"). Dropped on the word-overlap path; kept for the LLM pick.
+_BEST_OF_TITLE_RE = re.compile(r"\bthe best\b.{0,60}\b(in|for) 20\d\d\b", re.IGNORECASE)
 # A bare company name ("SEI Investments Co.", "Zeta Global Holdings Corp.") is a quote/profile page.
 _BARE_COMPANY_TITLE_RE = re.compile(
     r"^[\w .,&'’-]{2,70}\b(corp|corporation|co|inc|ltd|llc|plc|holdings?|group|ag|sa|se|nv)\.?$", re.IGNORECASE
@@ -265,6 +267,8 @@ class SearchHit:
     # Query-relevant paragraphs from the article page itself (feeds.attach_excerpts), when the page was
     # readable. Empty for hits that only have a headline and snippet.
     excerpt: str = ""
+    # The article page's full text split into paragraphs (feeds.ExcerptReader); empty when the page was not readable.
+    paragraphs: list[str] = field(default_factory=list)
     # "claim" for pages retrieved to back one claim of the original article (claim_id), else "market".
     scope: str = "market"
     claim_id: str = ""
@@ -1070,6 +1074,7 @@ def filter_hits(
             logger.info(f"[filter] DROP (landing/profile page, {title_words}-word title) [{hit.host}] {hit.title!r}")
             continue
         if (_JUNK_ANY_TITLE_RE.search(hit.title) or _HUB_TITLE_RE.search(hit.title)
+                or _BEST_OF_TITLE_RE.search(hit.title)
                 or (title_words <= 5 and _BARE_COMPANY_TITLE_RE.match(hit.title))):
             dropped += 1
             logger.info(f"[filter] DROP (stock/earnings/report-ad/quote page) [{hit.host}] {hit.title!r}")
@@ -1294,6 +1299,7 @@ def _site_of(host: str) -> str:
 
 def filter_claim_hits(
     hits: list[SearchHit], claim: str, logger: logging.Logger = _null_logger, limit: int = 6,
+    gate: bool = True,
 ) -> list[SearchHit]:
     """The claim-backing filter profile (see the block comment above for how and why it differs
     from filter_hits). Ranks by overlap with the claim's own vocabulary; `limit` caps the handful
@@ -1320,6 +1326,7 @@ def filter_claim_hits(
         if (
             title_words < _MIN_CLAIM_TITLE_WORDS
             or _HUB_TITLE_RE.search(hit.title)
+            or (gate and _BEST_OF_TITLE_RE.search(hit.title))
             or _JUNK_ANY_TITLE_RE.search(hit.title)
             or (title_words <= 5 and _BARE_COMPANY_TITLE_RE.match(hit.title))
             or (not hit.is_news and _VENDOR_PAGE_TITLE_RE.search(hit.title))
@@ -1333,7 +1340,7 @@ def filter_claim_hits(
             continue
         seen.update((fingerprint, hit.url))
         overlap = shared_words(claim_tokens, _content_tokens(f"{hit.title} {hit.snippet} {hit.excerpt}"))
-        if len(overlap) < _CLAIM_OVERLAP_MIN:
+        if gate and len(overlap) < _CLAIM_OVERLAP_MIN:
             dropped += 1
             logger.info(f"[filter:claim] DROP (no claim overlap) [{hit.host}] {hit.title!r}")
             continue

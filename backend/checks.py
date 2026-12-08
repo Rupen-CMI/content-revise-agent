@@ -1222,6 +1222,13 @@ def _fact_numbers_with_words(text: str) -> set[str]:
     return set(facts.fact_numbers(text))
 
 
+def item_numbers(item: dict) -> set[str]:
+    """Every figure an item allows a draft to state: its text, detail, source label and source passage, plus the day, month and year of its event date (no leading zeros)."""
+    return (_fact_numbers_with_words(item.get("text", "")) | _fact_numbers_with_words(item.get("detail", ""))
+            | _fact_numbers_with_words(item.get("source", "")) | _fact_numbers_with_words(item.get("passage", ""))
+            | {str(int(p)) for p in re.findall(r"\d+", str(item.get("event_date") or ""))})
+
+
 def _v2_block_words(sections: list[dict], sponsor_text: str = "") -> dict:
     """Words per block, measured on the real text with the sponsor paragraph substituted in (§3.6b):
     {intro, transition, market, per_section, total}."""
@@ -1335,8 +1342,7 @@ def v2_number_trace_problems(sections: list[dict], faq: list[dict], inp, sponsor
     allowed: set[str] = set()
     if inp is not None:
         for i in inp.items.values():
-            allowed |= _fact_numbers_with_words(i["text"]) | _fact_numbers_with_words(i.get("detail", ""))
-            allowed |= _fact_numbers_with_words(i.get("source", ""))  # a source domain can carry digits ("zz8020.com")
+            allowed |= item_numbers(i)  # a source domain can carry digits ("zz8020.com"); an event date gives its day
         for pt in inp.points:
             allowed |= _fact_numbers_with_words(pt["text"])
         allowed |= _fact_numbers_with_words(sponsor_text) | _fact_numbers_with_words(inp.market_name)
@@ -1450,8 +1456,7 @@ def v2_faq_problems(faq: list[dict], plan: dict, inp, sections: list[dict], plan
             continue
         src_nums: set[str] = set()
         for i in faqs.sources_for_question(q, inp):
-            src_nums |= _fact_numbers_with_words(i["text"]) | _fact_numbers_with_words(i.get("detail", ""))
-            src_nums |= _fact_numbers_with_words(i.get("source", ""))  # a source domain can carry digits ("zz8020.com")
+            src_nums |= item_numbers(i)  # a source domain can carry digits ("zz8020.com"); an event date gives its day
         for n in sorted(_fact_numbers(str(qa.get("answer") or ""))):
             if re.fullmatch(r"(?:19|20)\d\d", n):
                 continue

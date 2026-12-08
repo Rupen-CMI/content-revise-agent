@@ -107,6 +107,16 @@ check("claim filter: one site supplies at most two pages (subdomains count as on
 old = hit("Old explainer on order routing for Zzz Widget apps", "https://old.example.org/a", "order routing commissions Zzz Widget apps",
           datetime(2015, 1, 1, tzinfo=timezone.utc))
 check("claim filter: no recency cutoff (an old explainer stays)", len(search.filter_claim_hits([old], claim, LOG)) == 1)
+best = hit("The Best Online Fax Services for 2026", "https://guide.example.org/fax", "Compare online fax services and their pricing")
+hub = hit("Latest Fax News Today and Updates", "https://news.example.org/fax", "Online fax services news")
+check("claim filter: buyer guide kept when gate=False", len(search.filter_claim_hits([best], "online fax services", LOG, gate=False)) == 1)
+check("claim filter: buyer guide dropped when gate=True", search.filter_claim_hits([best], "online fax services", LOG, gate=True) == [])
+check("claim filter: hub title dropped in both modes",
+      search.filter_claim_hits([hub], "online fax services", LOG, gate=False) == []
+      and search.filter_claim_hits([hub], "online fax services", LOG, gate=True) == [])
+import topic_gap.evidence as _tev  # noqa: E402
+_q = _tev.topic_queries({"id": "T1", "topic": "x", "phrases": ["  business document   work process  fax "]}, "online fax")
+check("topic_queries: phrase query has no market prefix", _q[1]["question"] == "business document work process fax", str(_q))
 
 # ------------------------------------------------------------------ SELECT claim_backing sanitising
 claims = [{"id": "C1", "claim": claim, "kind": "company_attribute", "why": "no source", "queries": []},

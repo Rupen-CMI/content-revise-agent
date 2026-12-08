@@ -493,7 +493,7 @@ def attributes_to_outside(text: str) -> list[str]:
 
 # Analyst houses that sell market sizes and forecasts as their product (they publish no measurement of their own activity),
 # so a figure credited to one is a rival's, like a statistics portal's. Panels that measure real activity are not here.
-_ANALYST_HOUSES = frozenset("gartner idc forrester emarketer euromonitor ibisworld frostsullivan omdia canalys counterpoint mintel".split())
+_ANALYST_HOUSES = frozenset("gartner cbinsights idc forrester emarketer euromonitor ibisworld frostsullivan omdia canalys counterpoint mintel".split())
 
 
 def mentions_rival(text: str) -> bool:
@@ -511,6 +511,13 @@ def rival_brand(name: str) -> bool:
     labels = {re.sub(r"[^a-z]", "", h.split(".")[0]) for h in external_reports.RESEARCH_HOSTS}
     return bool(letters) and (letters in _ANALYST_HOUSES or letters.removesuffix("group") in _ANALYST_HOUSES
                               or any(letters == lab or (len(lab) >= 6 and letters.startswith(lab)) for lab in labels))
+
+
+def mentions_rival_firm(text: str) -> bool:
+    """The text names a rival research firm or statistics portal anywhere: a run of 1-3 consecutive words is one's brand or has its shape."""
+    words = [w for w in (x.strip(".,;:!?()[]{}\"'‘’“”") for x in (text or "").split()) if w]
+    return any(rival_brand(run) or firm_shaped(run)
+               for n in (1, 2, 3) for i in range(len(words) - n + 1) for run in [" ".join(words[i:i + n])])
 
 
 def official_body(name: str) -> bool:

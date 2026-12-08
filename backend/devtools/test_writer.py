@@ -94,6 +94,10 @@ def src_strip(paragraphs, inp=inp_src, sop="key_players"):
 out = src_strip(["According to Grand View Research, adoption reached 66.2% of firms in 2025."])
 check("no source: a leading 'According to <firm>,' is cut and the sentence stays",
       out == ["Adoption reached 66.2% of firms in 2025."], str(out))
+out = src_strip(["According to Grand View Research, the market will double by 2030.", "Acme opened a plant."], sop="opening")
+check("no source: a sentence crediting a rival firm is removed whole, figure and all", out == ["Acme opened a plant."], str(out))
+out = src_strip(["According to Reuters, Acme opened a plant."])
+check("no source: a non-rival attribution is only cut", out == ["Acme opened a plant."], str(out))
 out = src_strip(["Adoption reached 66.2% of firms in 2025, per MarTech Cube."])
 check("no source: a trailing ', per <outlet>' is cut", out == ["Adoption reached 66.2% of firms in 2025."], str(out))
 out = src_strip(["Adoption reached 66.2% of firms, Statista reports, and keeps rising."])
