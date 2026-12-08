@@ -441,6 +441,15 @@ for anchor in ["source code review tools", "image recognition software", "credit
                "Aldwych Writing Studio"]:
     check(f"credit: {anchor!r} stays a client link", Link(anchor, "https://acme.example.com/").is_client_link)
 
+# a domain whose first label is an ordinary word ("fax" for fax.xyz) is not the client's name when the post says it as a word
+FXP = Paragraph(0, "For sending documents, try an online fax service.", [Link(anchor="online fax service", url="https://fax.xyz/")])
+fx, _ = clients.build_clients(article(FXP), [0])
+fx[0].brief = {"name": "Fax.xyz", "offer": "online fax service", "category": "online fax"}
+for txt, want in [("Online fax services cost less", False), ("Fax.xyz offers plans", True), ("visit fax.xyz", True)]:
+    got = clients.naming_problems([{"paragraphs": [txt], "sop": []}], fx)
+    check(f"naming: {txt!r} -> flagged={want}", bool(got) == want, str(got))
+    check(f"naming_hosts: {txt!r} -> flagged={want}", bool(clients.naming_hosts(txt, fx)) == want)
+
 print()
 if FAILURES:
     print(f"{len(FAILURES)} FAILURE(S): {FAILURES}")

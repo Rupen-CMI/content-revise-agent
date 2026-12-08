@@ -2099,7 +2099,7 @@ async function chooseCmi(useCmi) {
   try {
     const d = await apiPost("/topics/cmi", useCmi
       ? { run_token: run.token, use_cmi: true, report_id: run.cmiPick, market: "" }
-      : { run_token: run.token, use_cmi: false, report_id: null, market: "" });
+      : { run_token: run.token, use_cmi: false, report_id: null, market: (run.marketInput || "").trim() });
     run.cmiDecision = d.cmi_decision;
     run.report = d.report;
     run.reportMode = d.report_mode;
@@ -2118,6 +2118,27 @@ async function chooseCmi(useCmi) {
 
 document.getElementById("topics-cmi-yes-btn").addEventListener("click", () => chooseCmi(true));
 document.getElementById("topics-cmi-no-btn").addEventListener("click", () => chooseCmi(false));
+
+function updateNoBtnLabel() {
+  const run = state.run;
+  const noBtn = document.getElementById("topics-cmi-no-btn");
+  if (!run || !run.token) { noBtn.disabled = true; return; }
+  const shown = (run.marketInput || "").trim() || run.ownMarket || "";
+  noBtn.textContent = `Proceed without CMI report (market: ${shown || "agent's market"})`;
+  noBtn.disabled = run.stage === "topics_pending" || !shown;
+}
+
+document.getElementById("topics-market-input").addEventListener("input", (e) => {
+  if (!state.run) return;
+  state.run.marketInput = e.target.value;
+  saveRunPointer();
+  updateNoBtnLabel();
+});
+document.getElementById("topics-market-input").addEventListener("keydown", (e) => {
+  if (e.key !== "Enter") return;
+  e.preventDefault();
+  if (!document.getElementById("topics-cmi-no-btn").disabled) chooseCmi(false);
+});
 document.getElementById("topics-continue-btn").addEventListener("click", async () => {
   const run = state.run;
   if (_runBusy() || !run || !run.topics || !run.topics.result) return;
@@ -2138,6 +2159,7 @@ function renderTopicsPanel() {
   const noBtn = document.getElementById("topics-cmi-no-btn");
   const listEl = document.getElementById("topics-cmi-list");
   const currentEl = document.getElementById("topics-cmi-current");
+  const marketInput = document.getElementById("topics-market-input");
   if (run && run.token) {
     if (run.cmiPick === undefined) run.cmiPick = run.cmiMatch ? run.cmiMatch.news_id : null;
     const sugg = cmiSuggestions(run);
@@ -2153,9 +2175,13 @@ function renderTopicsPanel() {
       : "";
     yesBtn.hidden = !sugg.length;
     yesBtn.disabled = busy || run.cmiPick == null;
-    noBtn.textContent = `Proceed without CMI report (market: ${run.ownMarket || "agent's market"})`;
-    noBtn.disabled = busy;
+    if (run.marketInput === undefined) run.marketInput = run.ownMarket || "";
+    if (document.activeElement !== marketInput) marketInput.value = run.marketInput;
+    marketInput.disabled = busy;
+    updateNoBtnLabel();
   } else {
+    marketInput.value = "";
+    marketInput.disabled = true;
     listEl.innerHTML = "";
     currentEl.textContent = "";
     yesBtn.hidden = true;
@@ -2371,7 +2397,7 @@ function renderStep3Panel() {
   };
   // Market-first chain: every fact sits in exactly one section; show them grouped, with the count and a "thin" badge below the minimum.
   const topicFacts = state.run.selection?.mode === "topics";
-  const topicFactLi = (e) => `<li>${escapeHtml(e.text)} <span class="option-caption">source: ${e.url ? `<a href="${escapeHtml(e.url)}" target="_blank" rel="noopener">${escapeHtml(e.source || "web")}</a>` : escapeHtml(e.source || "web")}${e.date ? ` &middot; ${escapeHtml(e.date)}` : ""}</span></li>`;
+  const topicFactLi = (e) => `<li>${escapeHtml(e.text)} <span class="option-caption">source: ${e.url ? `<a href="${escapeHtml(e.url)}" target="_blank" rel="noopener">${escapeHtml(e.source || "web")}</a>` : escapeHtml(e.source || "web")}${e.date ? ` &middot; ${escapeHtml(e.date)}` : ""}</span>${e.passage ? `<details class="fact-passage"><summary>source paragraph${e.title ? ` — ${escapeHtml(e.title)}` : ""}</summary><p>${escapeHtml(e.passage)}</p></details>` : ""}</li>`;
   const sectionCounts = topicFacts ? {} : (state.run.sectionCounts || {});
   const grouped = topicFacts || Object.keys(sectionCounts).length > 0;
   let topicGroupsHtml = "";

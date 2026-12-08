@@ -94,6 +94,7 @@ import telemetry
 import variance
 import writer
 from topic_gap import engine as topic_engine, evidence as topic_evidence, write as topic_write, finalize as topic_finalize
+from topic_gap import passages as topic_passages
 from docx_io import OUTPUT_DIR, Link, Paragraph, SourceArticle, read_docx
 from llm import LLMError
 from pipeline import PipelineError
@@ -759,13 +760,14 @@ def _display_sections(
     sections: list[dict], sponsor: Paragraph, report_url: str | None,
     primary_kw: str | None = None, secondary_plan: list[tuple[str, str]] = (),
     longtails: list[str] = (), counts: dict | None = None,
-    tertiary_terms: list[str] = (),
+    tertiary_terms: list[str] = (), topic_secondary: list[tuple[str, str]] = (),
 ) -> list[dict]:
     """`counts`, when given, is filled with the keyword use counts that the highlighting itself found
     ({"primary": n, "secondary": {kw: n}, "longtail": {phrase: n}, "tertiary": {term: n}}) — the SAME
     spans the reader sees highlighted, so the legend at the top of the page can never disagree with
     the marks in the text. `tertiary_terms` (the market-first chain's related search terms) are marked
-    as a literal word-group; the old chain leaves it empty."""
+    as a literal word-group; the old chain leaves it empty. `topic_secondary` ([(phrase, topic_id)]) are
+    the topic chain's per-topic secondary phrases, highlighted only in the section of their own topic."""
     out = []
     for s in sections:
         # Only the secondary keywords TAGGED FOR this section are eligible to highlight in it — a
@@ -774,12 +776,13 @@ def _display_sections(
         # false positive. See _apply_keyword_spans for how each one is matched within this section.
         section_secondary = [(kw, pipeline._keyword_suffix(kw)) for kw, sec in secondary_plan
                               if sec in s.get("sop", [])]
+        section_topic = [kw for kw, tid in topic_secondary if tid in s.get("sop", [])]
         paragraphs = []
         for p in s.get("paragraphs", []):
             segs = _segment_dicts(p, sponsor, report_url)
             if primary_kw:
                 segs = _apply_keyword_spans(segs, primary_kw, section_secondary, longtails, counts,
-                                            tertiary_terms=tertiary_terms)
+                                            tertiary_terms=tertiary_terms, topic_phrases=section_topic)
             paragraphs.append(segs)
         out.append({"heading": s.get("heading", ""), "paragraphs": paragraphs})
     return out
@@ -790,7 +793,7 @@ def _display_sections(
 def _apply_keyword_spans(
     segments: list[dict], primary_kw: str, section_secondary: list[tuple[str, str]],
     longtails: list[str] = (), counts: dict | None = None,
-    tertiary_terms: list[str] = (),
+    tertiary_terms: list[str] = (), topic_phrases: list[str] = (),
 ) -> list[dict]:
     """Highlights the primary keyword's exact text, plus each SECTION-SCOPED secondary keyword's
     suffix word (only the keywords actually tagged for the section this paragraph belongs to —
@@ -829,7 +832,7 @@ def _apply_keyword_spans(
     # When no tight light-glued stretch exists in the paragraph, the loose per-word matcher is the
     # fallback: a phrase is a topic to cover, so each content word's own span is marked (label
     # unchanged) and the phrase counts as one use, not one per word.
-    for phrase in longtails:
+    def _mark_phrase(phrase: str, label: str) -> None:
         marks = checks.longtail_spans(plain, phrase)
         if marks:
             for start, end in marks:
@@ -837,10 +840,10 @@ def _apply_keyword_spans(
                 if not free:
                     continue  # entirely inside the primary keyword's text — not a separate use
                 for k in free:
-                    taken[k] = "longtail"
+                    taken[k] = label
                 if counts is not None:
-                    counts["longtail"][phrase] = counts["longtail"].get(phrase, 0) + 1
-            continue
+                    counts[label][phrase] = counts[label].get(phrase, 0) + 1
+            return
         loose = checks.keyword_words_in_sentence(plain, phrase)
         counted = False
         for start, end in loose or []:
@@ -848,10 +851,18 @@ def _apply_keyword_spans(
             if not free:
                 continue
             for k in free:
-                taken[k] = "longtail"
+                taken[k] = label
             if counts is not None and not counted:
-                counts["longtail"][phrase] = counts["longtail"].get(phrase, 0) + 1
+                counts[label][phrase] = counts[label].get(phrase, 0) + 1
             counted = True
+
+    for phrase in longtails:
+        _mark_phrase(phrase, "longtail")
+
+    # Pass 1b2: a topic's secondary keyword is a whole searched phrase with no market-plus-suffix form, so
+    # it is matched like a long-tail phrase but labelled secondary, and only in its own topic section.
+    for phrase in topic_phrases:
+        _mark_phrase(phrase, "secondary")
 
     # Pass 1c: the market-first chain's tertiary (related) search terms, marked as a plain
     # case-insensitive word-group fill — a tertiary term is a loosely related phrase the writer
@@ -1139,7 +1150,13 @@ def step1(req: Step1Request) -> dict:
     started = time.time()
     title = article.title or Path(req.filename).name or "upload.docx"
     try:
-        orient = pipeline.run_orient(article, sponsor, logger)
+        if config.CLIENT_REWRITE and client_list:
+            # what each client sells is read first, so the market guess below does not rest on link addresses alone
+            try:
+                clients_mod.run_briefs(client_list, "", logger)
+            except Exception:
+                logger.warning("[client] the early client read failed; the market guess uses the link addresses alone", exc_info=True)
+        orient = pipeline.run_orient(article, sponsor, logger, clients=client_list)
         # the claim-backing search is unused by the market-first chain (nothing reads run.claim_pool there)
         claim_future = None if config.CMI_CHAIN_V2 else _start_claim_search(orient, logger)
         candidates = pipeline.run_match_catalog(orient, logger)
@@ -1464,7 +1481,8 @@ def _step2_topics(run: RunState) -> dict:
         with timer.stage("Growth reasons"):
             growth = topic_evidence.growth_topic(run.fact_sheet, core, run.logger)
         with timer.stage("Topic web search"):
-            hits_by = topic_evidence.collect(picked, run.fact_sheet, core, run.logger, growth=growth)
+            hits_by = topic_evidence.collect(picked, run.fact_sheet, core, run.logger, growth=growth,
+                                                scope=run.topic_state["result"].get("scope"), market=run.report.name)
     except (PipelineError, LLMError, LiveFetchError) as e:
         raise _pipeline_failure(run.logger, "Evidence step", e)
     run.topic_state["picked"] = picked
@@ -1500,30 +1518,36 @@ def _step3_topics(run: RunState) -> dict:
     try:
         all_topics = topic_evidence._topics_with_players(run.topic_state["picked"], run.fact_sheet, run.topic_state["result"]["core"],
                                                         growth=run.topic_state.get("growth"))
-        items = topic_evidence.select(all_topics, run.topic_state["hits"], run.report.name, run.logger)
+        items = topic_evidence.select(all_topics, run.topic_state["hits"], run.report.name, run.logger,
+                                      scope=run.topic_state["result"].get("scope"),
+                                      anchors=topic_passages.anchor_terms(run.report.name, run.topic_state["result"].get("scope"),
+                                                                          run.fact_sheet))
         have = {i["topic"] for i in items}
-        prefix = "No usable facts were found for the topic "
+        prefix = "No facts that answer the topic were found for "
         run.warnings = [w for w in run.warnings if not w.startswith(prefix)]
         for t in run.topic_state["picked"]:
             if t["id"] not in have:
                 run.warnings.append(f'{prefix}"{t.get("topic") or t["id"]}", so it was left out of the post.')
         if not any(t["id"] in have for t in run.topic_state["picked"]):
-            raise PipelineError("No usable facts were found for any picked topic. Pick other topics or run the evidence step again.")
+            raise PipelineError("No facts that answer any picked topic were found. Pick other topics or run the evidence step again.")
         run.topic_state["picked"] = [t for t in run.topic_state["picked"] if t["id"] in have]
         run.plan_inputs = topic_evidence.build_inputs(
-            run.report.name, run.fact_sheet, items, clients=run.clients if config.CLIENT_REWRITE else [])
+            run.report.name, run.fact_sheet, items, clients=run.clients if config.CLIENT_REWRITE else [],
+            topics=run.topic_state["picked"])
+        run.longtails = [dict(lt) for lt in run.plan_inputs.longtails]
     except (PipelineError, LLMError, LookupError) as e:
         raise _pipeline_failure(run.logger, "Step 3", e)
     run.topic_state["items"] = items
     run.selection = {"mode": "topics", "evidence": [
-        {"id": i["id"], "text": i["text"], "source": i["source"], "url": i["url"], "date": i["date"], "topic": i["topic"]}
+        {"id": i["id"], "text": i["text"], "source": i["source"], "url": i["url"], "date": i["date"], "topic": i["topic"],
+         "passage": i.get("passage", ""), "title": i.get("title", "")}
         for i in items]}
     run.evidence = "\n".join(f"[{i['id']}] ({i['topic']}) {i['text']} — {i['source']} {i['url']}" for i in items)
     counts: dict[str, int] = {}
     for i in items:
         counts[i["topic"]] = counts.get(i["topic"], 0) + 1
     return {"chain_mode": "topics", "selection": run.selection, "evidence": run.evidence,
-            "items_by_topic": counts, "warnings": run.warnings}
+            "items_by_topic": counts, "long_tail_keywords": run.longtails, "warnings": run.warnings}
 
 
 def _spelling_keep(inp):
@@ -1538,7 +1562,7 @@ def _step4_topics(run: RunState) -> dict:
     try:
         w = topic_write.run_write(
             run.report.name, run.report, run.plan_inputs, st["picked"], run.sponsor, run.logger,
-            growth=st.get("growth"))
+            growth=st.get("growth"), article_text=run.article.body)
     except (PipelineError, LLMError) as e:
         raise _pipeline_failure(run.logger, "Step 4", e)
     title, sections, faq = w["title"], w["sections"], w["faq"]
@@ -2310,11 +2334,16 @@ def _keyword_view(run: RunState, report: reports.Report, sponsor: Paragraph, tit
     and the use counts the highlighting itself found. Shared by the final screen and the recheck of a
     humanized draft, so the two can never count a keyword differently."""
     primary_kw, secondary_plan = pipeline._seo_keyword_plan(report.name)
-    if run.plan_inputs is not None and run.plan_inputs.secondary_pool:
+    topic_secondary: list[tuple[str, str]] = []
+    if _topic_mode() and run.topic_state.get("picked"):
+        # the snapshot keeps the report keywords; each topic section has its own searched phrase as its secondary keyword
+        secondary_plan = [(kw, sec) for kw, sec in secondary_plan if sec == "report_context"]
+        topic_secondary = list(run.plan_inputs.secondary_pool) if run.plan_inputs is not None else []
+    elif run.plan_inputs is not None and run.plan_inputs.secondary_pool:
         # the market-first chain chose from the keyword research's own pool, so that pool is what is highlighted and counted
         core = pipeline._market_core(report.name)
         secondary_plan = [(f"{core} market {key}", sec) for key, sec in run.plan_inputs.secondary_pool]
-    secondary_kws = [kw for kw, _ in secondary_plan]
+    secondary_kws = [kw for kw, _ in secondary_plan] + [kw for kw, _ in topic_secondary]
     # Market-first chain extras: the search demand's related (tertiary) terms are highlighted and
     # counted the same way, and the plan's MSQ headings are reported so the final view can mark them.
     tertiary_terms = [t for t in (getattr(run.plan_inputs, "terms", []) or [])] if run.plan_inputs is not None else []
@@ -2338,7 +2367,7 @@ def _keyword_view(run: RunState, report: reports.Report, sponsor: Paragraph, tit
     display_sections = _display_sections(
         sections, sponsor, report.url, primary_kw, secondary_plan,
         longtails=[t["keyword"] for t in longtail_usage], counts=keyword_counts,
-        tertiary_terms=tertiary_terms,
+        tertiary_terms=tertiary_terms, topic_secondary=topic_secondary,
     )
     tertiary_total = sum(keyword_counts.get("tertiary", {}).values())
     tertiary_used = len(keyword_counts.get("tertiary", {}))

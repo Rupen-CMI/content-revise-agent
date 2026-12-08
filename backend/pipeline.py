@@ -15,6 +15,7 @@ import feeds
 import freshness
 import intent
 import llm
+import market_check
 import outside_sources
 import polarity
 import prompts
@@ -350,7 +351,30 @@ def orient_claims(orient: dict | None) -> list[dict]:
     ]
 
 
-def run_orient(article: SourceArticle, sponsor: Paragraph, logger: logging.Logger) -> dict:
+def _orient_client_links(sponsor: Paragraph) -> str:
+    """One URL per line for the sponsor paragraph's client links, or "(none)"."""
+    urls = [l.url for l in (getattr(sponsor, "links", None) or []) if getattr(l, "is_client_link", False)]
+    for l in (getattr(sponsor, "client_links", None) or {}).values():
+        u = getattr(l, "url", None)
+        if u:
+            urls.append(u)
+    urls = list(dict.fromkeys(u for u in urls if u))
+    return "\n".join(urls) if urls else "(none)"
+
+
+def _orient_client_brief(clients) -> str:
+    """What each client's own pages say it sells (clients.run_briefs), as the orient call's CLIENT BRIEF block."""
+    lines = []
+    for c in clients or []:
+        b = c.brief
+        if b:
+            lines.append(f"{c.id} ({c.host}): offers: {b.get('offer', '')}; kind of business: {b.get('category', '')}")
+        else:
+            lines.append(f"{c.id} ({c.host}): its pages could not be read")
+    return "\n".join(lines) if lines else "(none)"
+
+
+def run_orient(article: SourceArticle, sponsor: Paragraph, logger: logging.Logger, clients=None) -> dict:
     """CALL 1: identify the market and plan research. Returns the parsed JSON."""
     section(logger, "CALL 1: ORIENT")
     # temperature=0.1: this call identifies WHICH market the article is about, not creative writing —
@@ -365,10 +389,17 @@ def run_orient(article: SourceArticle, sponsor: Paragraph, logger: logging.Logge
         title=article.title,
         body=article.body[:_BODY_CHARS],
         sponsor=sponsor.text,
+        client_links=_orient_client_links(sponsor),
+        client_brief=_orient_client_brief(clients),
     ), call_name="orient", temperature=0.1, logger=logger)
+    orient["client_offer"] = " ".join(str(orient.get("client_offer") or "").split())
+    orient["client_field"] = "same" if str(orient.get("client_field") or "").strip().lower() == "same" else "other"
+    logger.info(f"[orient] client offer: {orient['client_offer']} (field: {orient['client_field']})")
     orient["candidate_markets"] = _bare_market_names(orient.get("candidate_markets"))
     # Tiered suggested markets for the Step 1 UI (list 1 of 2; list 2 is the tiered CMI catalog).
     orient["suggested_markets"] = normalize_suggested_markets(orient)
+    if config.MARKET_CHECK:
+        orient = market_check.verify_orient(orient, logger)
     if config.SEARCH_CLAIMS_ENABLED:
         orient["claims_to_back"] = _normalize_claims(orient.get("claims_to_back"), sponsor.text, logger)
     else:
@@ -512,6 +543,8 @@ def run_tier_catalog(
                 title=article.title,
                 topic_summary=str(orient.get("topic_summary") or "(not available)"),
                 bridge_angle=str(orient.get("bridge_angle") or "(not available)"),
+                client_offer=(orient.get("client_offer") if orient.get("client_field") == "same" and orient.get("client_offer")
+                              else "(none: the client is from another field)"),
                 candidates=numbered,
             ),
             call_name="tier_catalog", temperature=0.1, logger=logger,
@@ -1338,6 +1371,75 @@ _QUESTION_BPOOL_KEEP = 6  # pages kept per question for SELECT (which picks at m
 _QUESTION_POOL_GOOD = 2   # kept hits at which a question's search no longer needs the DDGS fallback
 
 
+_PICK_CANDIDATES = 30
+
+EVIDENCE_PICK_SYSTEM = "You choose which search results to read for a market research blog. Respond with JSON only."
+EVIDENCE_PICK_USER = """{market_block}
+
+Analyst question: {question}
+Search query used: {query}
+
+Search results:
+{results}
+
+Rules:
+- Pick up to {limit} results whose page most likely states recent, concrete facts (figures, prices, adoption, rules, launches, deals, company moves) that answer the analyst question for this market or a listed part of it.
+- Judge by what the page is about from its title, site and snippet, not by shared words: a page about the question's subject counts even when its wording differs from the search query; a page that only shares a word with the market but is about another product, a general topic, a sign-in or home page, a game, a job or unrelated news does not.
+- Skip market research firms' report pages and pages selling one company's product with no facts about the market.
+- Order the picks best first. Fewer picks, or none, is fine when the results do not fit.
+
+Output: {{"pick": [result numbers]}}"""
+
+
+def pick_hits(
+    hits: list[search.SearchHit], question: str, query: str, market_block: str,
+    logger: logging.Logger, limit: int,
+) -> list[search.SearchHit]:
+    """One LLM call choosing which of a query's candidate hits to read. Raises llm.LLMError on failure."""
+    if not hits:
+        return []
+    lines = [
+        f"#{i} | {h.title} | {h.host} | {h.date.strftime('%Y-%m-%d') if h.date else ''} | {(h.snippet or '')[:250]}"
+        for i, h in enumerate(hits, 1)
+    ]
+    result = llm.chat_json(
+        EVIDENCE_PICK_SYSTEM,
+        EVIDENCE_PICK_USER.format(
+            market_block=market_block or "Market: (not given)", question=question, query=query,
+            results="\n".join(lines), limit=limit,
+        ),
+        call_name="evidence_pick", logger=logger, temperature=0, max_tokens=800,
+    )
+    raw_picks = result.get("pick", []) if isinstance(result, dict) else []
+    out: list[search.SearchHit] = []
+    seen: set[int] = set()
+    for n in raw_picks if isinstance(raw_picks, list) else []:
+        if isinstance(n, bool) or not isinstance(n, int) or n in seen or not 1 <= n <= len(hits):
+            continue
+        seen.add(n)
+        out.append(hits[n - 1])
+        if len(out) >= limit:
+            break
+    logger.info(
+        f"[evidence-pick] {query!r}: picked {len(out)} of {len(hits)}: " + "; ".join(h.title[:60] for h in out)
+    )
+    return out
+
+
+def _filter_question_hits(
+    raw: list[search.SearchHit], q: dict, qtext: str, query: str, logger: logging.Logger,
+) -> list[search.SearchHit]:
+    """Today's word-overlap filter, or (for a question carrying a "purpose") one LLM pick over the candidates."""
+    if not q.get("purpose"):
+        return search.filter_claim_hits(raw, qtext, logger, limit=_QUESTION_BPOOL_KEEP)
+    cand = search.filter_claim_hits(raw, qtext, logger, limit=_PICK_CANDIDATES, gate=False)
+    try:
+        return pick_hits(cand, q["purpose"], query, q.get("market_block") or "", logger, _QUESTION_BPOOL_KEEP)
+    except llm.LLMError:
+        logger.warning("[evidence-pick] pick call failed; falling back to the word-overlap filter", exc_info=True)
+        return search.filter_claim_hits(raw, qtext, logger, limit=_QUESTION_BPOOL_KEEP)
+
+
 def run_question_evidence(
     questions: list[dict], logger: logging.Logger, progress: Callable[[str], None] = lambda _: None,
 ) -> dict[str, list[search.SearchHit]]:
@@ -1362,10 +1464,10 @@ def run_question_evidence(
             continue
         query = re.sub(r"[?!.]+\s*$", "", qtext).strip()
         raw = bing_web.search(query, resolve=False)
-        kept = search.filter_claim_hits(raw, qtext, logger, limit=_QUESTION_BPOOL_KEEP)
+        kept = _filter_question_hits(raw, q, qtext, query, logger)
         if len(kept) < _QUESTION_POOL_GOOD:
             raw += search.run_text_searches([query], logger)
-            kept = search.filter_claim_hits(raw, qtext, logger, limit=_QUESTION_BPOOL_KEEP)
+            kept = _filter_question_hits(raw, q, qtext, query, logger)
         if not kept:
             logger.info(f"[question-search] {qid} ({qtext[:70]!r}): nothing usable found")
         for h in kept:

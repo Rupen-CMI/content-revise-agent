@@ -199,6 +199,10 @@ def brief_notes(client: Client) -> list[str]:
     return out
 
 
+# Step 1 reads the client before any market is chosen: the brief then leaves market_fit "unknown" and the bridge empty.
+_NO_MARKET = 'not chosen yet. Set "market_fit" to "unknown" and "bridge" to "".'
+
+
 def run_briefs(clients: list[Client], market_name: str, logger: logging.Logger) -> list[Client]:
     """CALL: what each client's own pages say it offers, set against its linked words and the post's market: the pages are read in
     parallel, then ONE call briefs every client whose page could be read, one entry per client, each validated on its own
@@ -239,7 +243,7 @@ def run_briefs(clients: list[Client], market_name: str, logger: logging.Logger) 
 
     try:
         raw = llm.chat_json(
-            prompts.CLIENT_BRIEF_SYSTEM, prompts.CLIENT_BRIEFS_USER.format(market_name=market_name, clients_block=blocks),
+            prompts.CLIENT_BRIEF_SYSTEM, prompts.CLIENT_BRIEFS_USER.format(market_name=market_name or _NO_MARKET, clients_block=blocks),
             temperature=0.1, call_name="client_briefs", logger=logger)
     except llm.LLMError:
         logger.warning(f"[client] the brief call for {', '.join(c.host for c in readable)} failed", exc_info=True)
@@ -441,12 +445,26 @@ def link_problems(raw_sections: list[dict], clients: list[Client]) -> list[str]:
     return out
 
 
-def naming_hosts(text: str, clients: list[Client]) -> list[str]:
+def _client_names(c: Client, market: str = "") -> list[str]:
+    """The names that count as naming client `c`: the name its page gave it and its domain's first label. The label is left out
+    when it is an ordinary word of the post's subject (the offer, the category, the market, or a plain word in the client's
+    paragraph or brief): "fax" for fax.xyz is the topic, not the client. A brief name is always kept, whole."""
+    label = c.host.split(".")[0]
+    brief = c.brief or {}
+    name = brief.get("name") or ""
+    if label and label.isalpha() and label.lower() != name.lower():
+        subject = " ".join([brief.get("offer") or "", brief.get("category") or "", market or "", c.paragraph.text])
+        if label.lower() in re.findall(r"\b[a-z]+\b", subject):
+            label = ""
+    return [n for n in dict.fromkeys([label, name]) if n]
+
+
+def naming_hosts(text: str, clients: list[Client], market: str = "") -> list[str]:
     """The hosts of the clients `text` names, matched the way naming_problems matches a client's name in the post:
-    its domain's first label and the name its page gave it, whole words, case-insensitive (and the domain itself)."""
+    its domain's first label (unless an ordinary word) and the name its page gave it, whole words, case-insensitive (and the domain itself)."""
     out: list[str] = []
     for c in clients:
-        names = [n for n in dict.fromkeys([c.host.split(".")[0], (c.brief or {}).get("name") or ""]) if n]
+        names = _client_names(c, market)
         if c.host.lower() in text.lower() or any(
                 re.search(r"(?<![\w])" + re.escape(n) + r"(?![\w])", text, re.IGNORECASE) for n in names):
             out.append(c.host)
@@ -467,7 +485,7 @@ def scrub_players(players: list[str], clients: list[Client], logger: logging.Log
     return out
 
 
-def naming_problems(raw_sections: list[dict], clients: list[Client]) -> list[str]:
+def naming_problems(raw_sections: list[dict], clients: list[Client], market: str = "") -> list[str]:
     """The link is the client's one mention: its name (as its page gave it, and its domain's first word) is written nowhere in the post.
     The linked words themselves are left out of the reading, so a link whose words ARE the client's name is not a fault."""
     out: list[str] = []
@@ -476,7 +494,7 @@ def naming_problems(raw_sections: list[dict], clients: list[Client]) -> list[str
     # when the post also writes it in lower case elsewhere.
     plain_words = {w for s in raw_sections for p in s["paragraphs"] for w in re.findall(r"\b[a-z]+\b", TOKEN_RE.sub(" ", p))}
     for c in clients:
-        names = [n for n in dict.fromkeys([c.host.split(".")[0], (c.brief or {}).get("name") or ""]) if n]
+        names = _client_names(c, market)
 
         def written_as_name(text: str) -> str | None:
             if c.host.lower() in text.lower():

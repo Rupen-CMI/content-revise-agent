@@ -51,17 +51,25 @@ ARTICLE BODY:
 CLIENT PARAGRAPH (holds a paid backlink; the link stays in the final article and the client is never named there):
 {sponsor}
 
+CLIENT LINKS (the address of each linked page in the client paragraph):
+{client_links}
+
+CLIENT BRIEF (what each client's own web pages say it sells; read from the client's site):
+{client_brief}
+
 PART 1: THE ARTICLE'S SUBJECT
 "topic_summary": one sentence naming the one product, service or technology the article spends most of its paragraphs on.
 - Judge by where the body spends its words, not by the title alone or the opening lines.
 - If the article covers several things, the subject is the one most of its paragraphs discuss.
+"client_offer": one sentence naming what the client's business sells, taken from the CLIENT BRIEF when it gives the offer: restate that offer (what the business sells), not the linked page's own subject. Without a brief, judge it from the linked site's name and address together with the client paragraph. The linked page's own subject may be only one step of buying from that business; name the business's products or services, not the page's subject.
+"client_field": "same" when the client's offer serves the same need or the same buyers as the article's subject, "other" when it does not.
 
 PART 2: THE ARTICLE'S MARKET
 "own_market": the market that sells exactly the subject from Part 1, written "<Noun Phrase> Market".
 - Name the subject itself, at the level the article discusses it. An article about one kind of product gets that product's market.
 - Never name the larger system, network or industry the subject belongs to. Broader markets go only in "candidate_markets" (Part 4), as backups.
 - Never name a market for something the article only mentions, compares against or links to.
-- The client paragraph confirms the subject when it sells the same thing. When the client sells something else, ignore it here: it never moves the market away from what the rest of the article is about.
+- The client paragraph confirms the subject when it sells the same thing. When client_field is "same" but the client sells something else, the own_market stays the article's subject and Part 4 adds the client's market. When client_field is "other", ignore the client here.
 
 PART 3: SCOPE KEYWORDS
 "scope_keywords": 8-12 short phrases (1-4 words) in the own_market's own vocabulary: its segment names, product types and vendor types, the words a report's table of contents on that market would use.
@@ -71,17 +79,19 @@ PART 3: SCOPE KEYWORDS
 - When unsure whether a keyword belongs to the own_market, leave it out.
 
 PART 4: CANDIDATE MARKETS (searched against CMI's report catalog)
-"candidate_markets": 6-8 market names, each written as a bare report title "<Noun Phrase> Market", in this order:
+"candidate_markets": 6-10 market names, each written as a bare report title "<Noun Phrase> Market", in this order:
   1. The own_market, exactly as written in Part 2.
   2. Two or three other names a research firm could give the same market: the spelled-out or abbreviated form, or another common word for the same product or service.
   3. One or two broader markets that contain the own_market.
+  4. When the subject is a way of delivering a service or a technology applied to a field, the market of that field itself, besides the market of the delivery method.
+  5. When client_field is "same", the market for what the client sells.
 - No segmentation qualifiers such as ", By End User": the catalog is searched by bare name.
 - Use established names a research firm would publish, never invented ones.
-- Never a neighbouring or sibling market: those belong in Part 5.
+- Apart from items 4 and 5, never a neighbouring or sibling market: those belong in Part 5.
 
 PART 5: RELATED MARKETS (shown to the editor as suggestions)
 "suggested_markets": an object with keys "tier1", "tier2", "tier3", each a list of up to 3 bare market names ("<Noun Phrase> Market").
-- tier1, direct match: starts with the own_market, then markets whose core subject is the article's subject, or a product or technology the article names directly.
+- tier1, direct match: starts with the own_market, then markets whose core subject is the article's subject, or a product or technology the article names directly. When the subject is a delivery method or technology applied to a field, the field's market is tier1 too; so is the market for what the client sells when client_field is "same".
 - tier2, adjacent match: a market directly upstream or downstream of the subject, or a component or input of it.
 - tier3, shared driver: a different market moved by the same demand, regulation or end-use industry as the subject.
 - Each market appears in one tier only. An empty tier is better than a weak fit.
@@ -116,7 +126,7 @@ Each has "keyword", "intent" and "why" (one short clause on what the reader want
 - "commercial_pricing": a cost, fee or pricing phrasing
 - "vendor_comparison": two real alternatives compared
 
-OUTPUT: a JSON object with the keys "topic_summary", "own_market", "scope_keywords", "candidate_markets", "suggested_markets", "bridge_angle", "claims_to_back", "longtail_candidates"."""
+OUTPUT: a JSON object with the keys "topic_summary", "client_offer", "client_field", "own_market", "scope_keywords", "candidate_markets", "suggested_markets", "bridge_angle", "claims_to_back", "longtail_candidates"."""
 
 
 TIER_CATALOG_SYSTEM = """You are a senior editor at Coherent Market Insights (CMI). You place the firm's market research reports against a blog topic so the most relevant reports are found first. Respond with JSON only."""
@@ -130,12 +140,14 @@ BLOG TOPIC: {topic_summary}
 
 INTENDED BRIDGE ANGLE: {bridge_angle}
 
+CLIENT OFFER: {client_offer}
+
 CMI REPORT CANDIDATES (each line: a number, the report's name, then what the report covers, taken from its table of contents):
 {candidates}
 
 RULES
 1. Judge each report by what it covers, never by the words in its name. Read its coverage to see what the report's market sells and to whom; a report whose name sounds like the blog topic but whose coverage describes something else is placed by what it covers.
-2. Tier 1, direct match: the market's core subject is the blog topic, or a market, product or technology the blog names directly. A report whose market is exactly the blog's subject is Tier 1.
+2. Tier 1, direct match: the market's core subject is the blog topic, or a market, product or technology the blog names directly. A report whose market is exactly the blog's subject is Tier 1. A report whose market covers both the blog's field and the client offer is Tier 1.
 3. Tier 2, adjacent or structural match: the market is directly upstream, downstream, or a component or input of the blog topic.
 4. Tier 3, shared driver or end-use match: a different market driven by the same demand driver, regulation or end-use industry as the blog topic.
 5. Tier 0 only when the report's market has no real tie to the blog topic. A report that merely shares a word with the topic is 0.
@@ -1725,3 +1737,23 @@ CANVAS_RULE_PARAGRAPH = ('Return "replacement": the whole paragraph containing t
 CANVAS_RULE_SECTION = ('Return "replacement": every paragraph of the part above, rewritten as the instruction asks, separated by one blank line. '
                        'A line starting with "### " is a sub-heading and comes back exactly as it is, in place.')
 
+
+MARKET_PICK_SYSTEM = """You choose a market name for a market-research article. You are given a list of market names that research firms really publish reports under. Work only from that list.
+
+Rules:
+- Pick "own_market" ONLY from the numbered list: the name whose subject is closest to what the article is about and to what the client sells.
+- Pick "candidate_markets": 4 to 8 names from the list that fit the article, with own_market first.
+- Never invent, merge, shorten or edit a name. Copy each name exactly as listed.
+- If no name in the list fits the article, return "own_market" as an empty string and an empty candidate_markets list.
+- Output only JSON: {"own_market": string, "candidate_markets": [string]}"""
+
+MARKET_PICK_USER = """ARTICLE TOPIC: {topic_summary}
+
+WHAT THE CLIENT SELLS: {client_offer}
+
+REJECTED MARKET NAME (no research firm publishes a report under it): {rejected}
+
+MARKET NAMES THAT RESEARCH FIRMS PUBLISH (with how many firms use each):
+{pool}
+
+Pick the own_market and the candidate_markets from this list only."""
