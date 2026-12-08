@@ -1,4 +1,4 @@
-"""Finds report pages on the rival sites that block plain fetches, using an off-screen Edge window (no Google)."""
+"""Finds report pages on the rival sites that block plain fetches, using a small Edge window in the bottom-right corner of the screen (no Google)."""
 import json
 import random
 import re
@@ -19,12 +19,28 @@ LINKS = "() => [...document.querySelectorAll('a')].map(a => a.href)"
 TEXT = "() => { for (const s of ['nav','footer','header','script','style','noscript']) document.querySelectorAll(s).forEach(e => e.remove()); return document.body.innerText }"
 
 
+_WINDOW_W, _WINDOW_H = 420, 320
+
+
+def _corner_args() -> list[str]:
+    try:
+        import ctypes
+        from ctypes import wintypes
+        rect = wintypes.RECT()
+        if not ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(rect), 0):
+            raise OSError("work area unavailable")
+        return [f"--window-size={_WINDOW_W},{_WINDOW_H}",
+                f"--window-position={rect.right - _WINDOW_W - 10},{rect.bottom - _WINDOW_H - 10}"]
+    except Exception:
+        return ["--window-size=420,320", "--window-position=0,0"]
+
+
 def _launch(pw):
     err = None
     for ch in ("msedge", "chrome"):
         try:
             return pw.chromium.launch_persistent_context(
-                str(PROFILE), channel=ch, headless=False, no_viewport=True, args=["--window-position=-32000,-32000"])
+                str(PROFILE), channel=ch, headless=False, no_viewport=True, args=_corner_args())
         except Exception as e:
             err = e
     raise err
