@@ -20,6 +20,8 @@ LLM_MODEL = "deepseek-chat"
 LLM_TIMEOUT_S = float(os.getenv("LLM_TIMEOUT_S", "180"))
 # Reasoning effort for the main draft call ("write", "refill_*" and the topic chain's "write_topics"). DeepSeek treats effort and thinking as one switch: any value turns thinking on and makes temperature ineffective. Default "high" (2026-12-02, on request); set the env var to "" to turn thinking off.
 WRITE_REASONING_EFFORT = os.getenv("WRITE_REASONING_EFFORT", "high").strip().lower()
+# Step 1 web-checks that each market name the LLM proposes is one research firms really publish; set CMI_MARKET_CHECK=0 to skip.
+MARKET_CHECK = os.getenv("CMI_MARKET_CHECK", "1") != "0"
 
 # Evidence search. Bing News RSS + curated publisher RSS (feeds.py) are the primary sources. DDGS is the
 # fallback: "fallback" runs it only when the primary stage keeps fewer than SEARCH_PRIMARY_MIN_HITS articles
@@ -109,6 +111,8 @@ TOPIC_PICK_MAX = int(os.getenv("TOPIC_PICK_MAX", "4"))
 # A topic is "thin" (picked only when too few solid topics exist) when its demand is under TOPIC_MIN_DEMAND
 # or it rests on a single search phrase.
 TOPIC_MIN_DEMAND = float(os.getenv("TOPIC_MIN_DEMAND", "0.5"))
+# Fewer kept topics than this from the market's own names -> also search the CMI report's segments.
+TOPIC_MIN_KEPT = int(os.getenv("TOPIC_MIN_KEPT", "5"))
 TOPIC_RIVAL_MIN_PAGES = int(os.getenv("TOPIC_RIVAL_MIN_PAGES", "3"))   # fewer rival pages than this -> also search sub-markets
 TOPIC_SUB_MARKETS_MAX = int(os.getenv("TOPIC_SUB_MARKETS_MAX", "3"))
 # Thinking for the topic engine's query labelling and topic grouping calls ("" = off). DeepSeek treats any effort value as

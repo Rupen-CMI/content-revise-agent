@@ -29,6 +29,7 @@ from pipeline_log import section
 _GOOGLE = "https://suggestqueries.google.com/complete/search?client=firefox&hl=en&gl=us&q={q}"
 _BING = "https://api.bing.com/osjson.aspx?query={q}"
 _HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"}
+_CLIENT = httpx.Client(headers=_HEADERS, follow_redirects=True)  # one pooled connection set for all lookups
 _ENDINGS = ("", "size", "share", "growth", "trends", "forecast", "analysis", "report", "key players", "segmentation",
             "opportunities", "drivers", "outlook", "revenue", "by region", "in the us")
 _WORKERS = 4
@@ -93,7 +94,7 @@ def _fetch(url: str, logger: logging.Logger, breaker: _Breaker | None = None) ->
         return []
     started = time.monotonic()
     try:
-        resp = httpx.get(url, headers=_HEADERS, timeout=_TIMEOUT, follow_redirects=True)
+        resp = _CLIENT.get(url, timeout=_TIMEOUT)
         resp.raise_for_status()
         data = resp.json()
         if breaker is not None and time.monotonic() - started > _SLOW_S:

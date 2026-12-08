@@ -1,12 +1,18 @@
 """Topic-gap engine: mined topics -> coverage by CMI and rival report pages -> gap topics and recommendations."""
 import config
+import reports
 from topic_gap import coverage, mining, rivals
 
 _LEVEL_RANK = {"low": 0, "medium": 0, "high": 1}
 
 
 def run_topics(market, context, cmi_report, logger, refresh=False, rival_mode=None) -> dict:
-    mined = mining.mine(market, context, logger, refresh)
+    segments_text = None
+    if cmi_report is not None:
+        segments_text = "; ".join(cmi_report.segment_terms) or reports.coverage(
+            [cmi_report.news_id]).get(cmi_report.news_id, "")
+    mined = mining.mine(market, context, logger, refresh, segments_text=segments_text,
+                        has_report=cmi_report is not None)
     topics = [{"id": f"t{i}", **t} for i, t in enumerate(mined["topics"], 1)]
     pages = []
     if cmi_report is not None:
@@ -35,6 +41,7 @@ def run_topics(market, context, cmi_report, logger, refresh=False, rival_mode=No
         "coverage": results, "phrases": mined["phrases"], "queries_total": len(mined["phrases"]),
         "queries_research": sum(1 for p in mined["phrases"] if p.get("kind") == "research"),
         "pick": default_pick(topics),
+        "scope": mined.get("scope"),
     }
 
 

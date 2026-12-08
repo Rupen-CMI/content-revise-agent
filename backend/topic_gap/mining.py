@@ -10,6 +10,8 @@ import config, llm, pipeline, reports
 from topic_gap import query_rules
 from keyword_research import _names_market, _HEADERS
 
+_CLIENT = httpx.Client(headers=_HEADERS, follow_redirects=True)  # one pooled connection set for all suggest lookups
+
 log = logging.getLogger("topic_gap")
 CACHE = Path(__file__).resolve().parent.parent / ".topic_cache"
 QUESTION_PREFIXES = ("what is", "how does", "how to", "how much does", "why", "is", "are",
@@ -60,13 +62,15 @@ KINDS = ("research", "report_standard", "no_value", "noise")
 LABEL_SYSTEM = (
     "You are an excellent market research and intelligence expert. Your task is to sort search phrases about one market for a market research and intelligence firm. Keep the phrases that are contextually valuable to the given market's intelligence and aligned with our firm's value proposition: market research, market intelligence, business intelligence and competitor intelligence.\n"
     "\n"
-    "Input: the market, the blog it is for, and lines \"#id | rung | phrase\". Rung 1 is the market itself, rung 2 its broader category, rung 3 a comparison with an alternative.\n"
+    "Input: the market, the blog it is for, and lines \"#id | rung | phrase\". Rung 1 is the market itself; rung 2 is its broader category or one of its segments; rung 3 a comparison with an alternative.\n"
     "\n"
     "Judge what the phrase asks about, not who typed it. Give each phrase one kind:\n"
     "- \"research\": the phrase asks about the market as a business: its demand, buyers and the industries or settings that use it; prices, costs and spending; the companies competing in it as a group, their positioning, share and deals; trends, technology shifts, regulation and investment; adoption, benchmarks and returns. Answered for the whole market, it would help a company that sells into, buys from, invests in or competes in this market make a decision. A rung 2 or 3 phrase counts only if its answer plainly bears on this market.\n"
     "- \"report_standard\": it asks only for the market's headline size, forecast or growth rate.\n"
     "- \"no_value\": the answer only helps one person with their own task, tool, definition, job, course or single purchase.\n"
     "- \"noise\": the words mean something else, it looks up a place, or it is about one named company.\n"
+    "\n"
+    "A phrase about a listed part of this market is about this market.\n"
     "\n"
     "Decide each phrase on this test alone; do not lean towards keeping or dropping.\n"
     "\n"
@@ -83,6 +87,7 @@ RELEVANCE_SYSTEM = (
     "Judge what the phrase is about. A phrase is:\n"
     "- \"on\" the market: its words mean the given market's product, service or industry, in the same sense, whatever aspect of it the phrase asks about.\n"
     "- \"off\" the market: its words mean something else, it is about a different product or industry that only shares a word, or the market's words are incidental to what it asks.\n"
+    "A phrase about a listed part of this market is \"on\".\n"
     "\n"
     "Decide each phrase on this test alone; mark a phrase \"off\" only when it is clearly off.\n"
     "\n"
@@ -163,7 +168,7 @@ def fetch(engine, seed, logger):
     """Phrases list (maybe empty) if the engine answered, None if it failed."""
     url = ENGINES[engine].format(q=quote(seed))
     try:
-        r = httpx.get(url, headers=_HEADERS, timeout=6, follow_redirects=True)
+        r = _CLIENT.get(url, timeout=6)
         if r.status_code == 204 or not r.content.strip():
             return []
         if r.status_code != 200:
@@ -188,30 +193,39 @@ def finalize(phrases):
     return phrases
 
 
-def plan_terms(market, context, logger):
-    """{"synonyms": [...], "parents": [...], "alternatives": [...]}: other names, broader categories and
-    substitutes for the market's product."""
-    system = ("You name search terms for a market. Return JSON only: "
-              "{\"synonyms\": [...], \"parents\": [...], \"alternatives\": [...]}.")
-    user = (f"Market: {market}\n\nThe blog this is for:\n{context}\n\n"
-            "Give, IN THE SENSE THIS BLOG MEANS:\n"
-            "- synonyms: up to 4 other names the industry/buyers actually use for exactly "
-            "this market's product (e.g. Direct Mail Retargeting -> \"programmatic direct "
-            "mail\", \"postal retargeting\", \"postcard retargeting\").\n"
-            "- parents: 1 to 2 broader categories this market IS A KIND OF, from the buyer's "
-            "(business) view; not neighbouring products, not end users (e.g. \"direct mail "
-            "advertising\"; NOT \"retargeting ads\"). Parents must keep the market's "
-            "defining word(s) (e.g. for Assessment Services: \"educational assessment\", "
-            "\"skills assessment\"; NOT \"education services\" or \"business services\").\n"
-            "- alternatives: 2 to 3 substitutes buyers compare it with (e.g. \"email "
-            "marketing\", \"digital retargeting ads\").\n"
-            "All lowercase, and do not use the word \"market\".")
+def plan_terms(market, context, logger, segments_text=None, want_related=False):
+    """{"synonyms", "parents", "alternatives", "segments", "related"}: other names, broader categories,
+    substitutes, product types from the report's segments and closely related markets (the last two only when asked)."""
+    keys = ["synonyms", "parents", "alternatives"] + (["segments"] if segments_text else []) \
+        + (["related"] if want_related else [])
+    system = ("You name search terms for a market. Return JSON only: {"
+              + ", ".join(f"\"{k}\": [...]" for k in keys) + "}.")
+    lines = [f"Market: {market}",
+             "The blog this is for (use it only to tell which meaning of the market's name is meant; "
+             "never narrow the market to the product, use or segment the blog discusses):\n" + context]
+    if segments_text:
+        lines.append("The market's segments, from its research report:\n" + segments_text)
+    ask = ["- synonyms: up to 4 other names that buyers and the industry use for this whole market, as broad "
+           "as the market's name; never the name of one product type, segment or use.",
+           "- parents: 1 to 2 broader categories this market is a kind of, from a business buyer's view; not "
+           "neighbouring products, not end users; they keep the market's defining word(s).",
+           "- alternatives: 2 to 3 substitutes buyers compare it with."]
+    if segments_text:
+        ask.append("- segments: up to 5 product or service types from the segment list, each written the way "
+                   "people type it into a search engine (2-4 words, naming the product or service itself); skip "
+                   "end-user industries, deployment modes, regions, pricing models, company sizes and group headings.")
+    if want_related:
+        ask.append("- related: up to 4 closely related markets: markets that serve the same buyers for the same "
+                   "job, or whose product is a direct part of, input to or companion of this market's product; "
+                   "named the way people search for them; never this market under another name and never a "
+                   "broader category.")
+    user = "\n\n".join(lines) + "\n\nGive:\n" + "\n".join(ask) + "\nAll lowercase, and do not use the word \"market\"."
     data = llm.chat_json(system, user, call_name="topic_gap_terms",
                          logger=logger, temperature=0.1)
     core = pipeline._market_core(market)
     seen = [core]
     lists = {}
-    for key, cap in (("synonyms", 4), ("parents", 2), ("alternatives", 3)):
+    for key, cap in (("synonyms", 4), ("parents", 2), ("alternatives", 3), ("segments", 5), ("related", 4)):
         out = []
         for t in data.get(key, []) or []:
             t = " ".join(str(t).lower().split())
@@ -233,31 +247,51 @@ def plan_terms(market, context, logger):
     return lists
 
 
-def validate_synonyms(synonyms, logger):
-    """Keep a synonym only if Google suggests at least one phrase naming it."""
-    kept, dropped = [], []
-    for syn in synonyms:
-        res = fetch("google-us", syn + " ", logger) or []
-        ok = any(names(" ".join(p.lower().split()), syn) for p in res)
-        (kept if ok else dropped).append(syn)
-    log.info(f"Synonyms kept: {kept} | dropped: {dropped}")
+def validate_terms(terms, logger, label="Synonyms"):
+    """Keep a term unless Google answered and suggested nothing naming it. A term whose lookup failed is kept, not checked."""
+    kept, dropped, unchecked = [], [], []
+    for t in terms:
+        res = fetch("google-us", t + " ", logger)
+        if res is None:
+            kept.append(t)
+            unchecked.append(t)
+        elif any(names(" ".join(p.lower().split()), t) for p in res):
+            kept.append(t)
+        else:
+            dropped.append(t)
+    log.info(f"{label} kept: {kept} | dropped: {dropped} | not checked: {unchecked}")
     return kept, dropped
 
 
-def harvest(market, core, synonyms, parents, alternatives, logger):
+validate_synonyms = validate_terms
+
+
+def harvest(market, core, synonyms, parents, alternatives, logger, extra_terms=()):
     """Groups: (via, rung, multiplier, seeds, accept(p))."""
-    def acc(term):
-        return lambda p: names(p, term)
     cmp_terms = [market] + synonyms + parents
 
     def cmp_ok(p):
         return (" vs " in p or "versus" in p or " or " in p) and any(
             names(p, t) for t in cmp_terms)
-    groups = [(core, 1, 1.0, build_seeds(core), acc(market))]
-    groups += [(s, 1, 1.0, build_term_seeds(s), acc(s)) for s in synonyms]
-    groups += [(t, 2, 0.5, build_term_seeds(t), acc(t)) for t in parents]
+    groups = [(core, 1, 1.0, build_seeds(core), _acc(market))]
+    groups += [(s, 1, 1.0, build_term_seeds(s), _acc(s)) for s in synonyms]
+    groups += [(t, 2, 0.5, build_term_seeds(t), _acc(t)) for t in parents]
+    groups += [(t, 2, 0.5, build_term_seeds(t), _acc(t)) for t in extra_terms]
     groups.append(("comparisons", 3, 0.5,
                    build_compare_seeds(core, synonyms, parents, alternatives), cmp_ok))
+    return _harvest_groups(groups, logger)
+
+
+def harvest_terms(terms, logger):
+    """Harvest suggestions for extra terms only (rung 2): (phrases, counts, answered, total)."""
+    return _harvest_groups([(t, 2, 0.5, build_term_seeds(t), _acc(t)) for t in terms], logger)
+
+
+def _acc(term):
+    return lambda p: names(p, term)
+
+
+def _harvest_groups(groups, logger):
     jobs = [(seed, w * mult, eng, via, rung, accept) for via, rung, mult, seeds, accept in groups
             for seed, w, kind in seeds for eng in ENGINES
             if not (kind == "alpha" and eng in NO_ALPHA)]
@@ -325,9 +359,18 @@ def _to_id(raw):
         return 0
 
 
-def _label_call(market, context, items, logger):
+def _market_block(market, scope):
+    """The market line plus, when given, the parts of the market searched as it."""
+    out = f"Market: {market}"
+    parts = [x for x in ((scope or {}).get("parts") or []) if x]
+    if parts:
+        out += f"\nPart of this market (searched as this market): {', '.join(parts)}"
+    return out
+
+
+def _label_call(market, context, items, logger, scope=None):
     """items: [(id, dict)]. Returns {id: (kind, angle, intel)} for valid entries only."""
-    user = (f"Market: {market}\n\nThe blog this is for:\n{context}\n\n"
+    user = (f"{_market_block(market, scope)}\n\nThe blog this is for:\n{context}\n\n"
             "Phrases (#id | rung | phrase):\n" +
             "\n".join(f"#{i} | {d.get('rung', 1)} | {d['phrase']}" for i, d in items))
     data = llm.chat_json(LABEL_SYSTEM, user, call_name="topic_gap_label",
@@ -355,9 +398,9 @@ def _label_call(market, context, items, logger):
     return got
 
 
-def _relevance_call(market, context, items, logger):
+def _relevance_call(market, context, items, logger, scope=None):
     """items: [(id, dict)]. Returns the set of ids judged NOT about this market (empty set on a bad answer)."""
-    user = (f"Market: {market}\n\nThe blog this is for:\n{context}\n\nPhrases (#id | phrase):\n" +
+    user = (f"{_market_block(market, scope)}\n\nThe blog this is for:\n{context}\n\nPhrases (#id | phrase):\n" +
             "\n".join(f"#{i} | {d['phrase']}" for i, d in items))
     data = llm.chat_json(RELEVANCE_SYSTEM, user, call_name="topic_gap_relevance", logger=logger,
                          temperature=0, max_tokens=4000)
@@ -365,7 +408,7 @@ def _relevance_call(market, context, items, logger):
     return {n for n in (_to_id(x) for x in (data.get("off") or [])) if n in wanted}
 
 
-def label_phrases(market, phrases, context, logger):
+def label_phrases(market, phrases, context, logger, scope=None):
     """Filter and label phrases in place (kind, angle, intel): stale, off-market, headline figure, domain label.
     Returns the number sent to the domain label."""
     fresh = []
@@ -393,7 +436,7 @@ def label_phrases(market, phrases, context, logger):
 
     def _relevance_batch(batch):
         try:
-            return _relevance_call(market, context, batch, logger)
+            return _relevance_call(market, context, batch, logger, scope)
         except llm.LLMError as e:
             logger.warning(f"[relevance] batch failed, treating as nothing off: {e}")
             return set()
@@ -421,11 +464,11 @@ def label_phrases(market, phrases, context, logger):
 
     def _label_batch(batch):
         try:
-            got = _label_call(market, context, batch, logger)
+            got = _label_call(market, context, batch, logger, scope)
             missing = [(i, d) for i, d in batch if i not in got]
             if missing:
                 logger.info(f"[label] re-sending {len(missing)} missing/invalid ids")
-                got.update(_label_call(market, context, missing, logger))
+                got.update(_label_call(market, context, missing, logger, scope))
         except llm.LLMError as e:
             logger.warning(f"[label] batch failed, marking unlabeled: {e}")
             got = {}
@@ -443,10 +486,10 @@ def label_phrases(market, phrases, context, logger):
     return len(llm_items)
 
 
-def group_research(market, research_phrases, context, logger):
+def group_research(market, research_phrases, context, logger, scope=None):
     top = sorted(research_phrases, key=lambda d: -d["score"])[:GROUP_LIMIT]
     by_phrase = {d["phrase"]: d for d in top}
-    user = (f"Market: {market}\n\nThe blog this is for:\n{context}\n\n"
+    user = (f"{_market_block(market, scope)}\n\nThe blog this is for:\n{context}\n\n"
             "Phrases (#id | score | rung | angle | intel | phrase):\n" +
             "\n".join(f"#{i} | {d['score']:.2f} | {d.get('rung', 1)} | {d['angle']} | "
                       f"{d.get('intel', '')} | {d['phrase']}"
@@ -502,10 +545,10 @@ SCREEN_SYSTEM = """You screen candidate blog topics for a market research blog a
 
 Give every topic exactly one verdict. "keep" is the only positive verdict. All other verdicts mark negative topics the blog must avoid.
 
-"keep": the member phrases are about THIS market, meaning the same product or service the blog is about, and the answer would help a company that competes in, supplies, invests in or buys from this market make a business decision: demand and growth, buyers and their needs, prices and costs at business scale, competitors and their moves, technology and regulation that change the market, deals and investment.
+"keep": the member phrases are about THIS market, meaning this market's own product or service, including any listed part of it (the blog only shows which meaning of the market's name is meant), and the answer would help a company that competes in, supplies, invests in or buys from this market make a business decision: demand and growth, buyers and their needs, prices and costs at business scale, competitors and their moves, technology and regulation that change the market, deals and investment.
 
 Negative topics:
-- "off_market": the phrases are about something other than this market. This covers a different product or industry that only shares a word with this market's name; a broader parent category where the phrases do not narrow down to this market; and a neighbouring category that the same buyers also use but that is a separate product or service.
+- "off_market": the phrases are about something other than this market. This covers a different product or industry that only shares a word with this market's name; a broader parent category where the phrases do not narrow down to this market; and a neighbouring category that the same buyers also use but that is a separate product or service. A topic about a listed part of this market is never "off_market".
 - "individual": the person typing the phrases acts as a private consumer for themselves or their family, not for an organisation. This covers what they personally pay, whether they personally qualify, how they apply or sign up, how to read their own result, and finding a provider near them for personal use. It stays "individual" even when the service belongs to this market.
 - "career": the phrases are about a person's work in the field rather than the market. This covers jobs, salaries, hiring of individuals, qualifications, courses, training, certifications and exam preparation for a person.
 - "how_to": the phrases ask how to carry out the work or operate a tool, ask for a basic definition, or ask how two terms or categories differ, and the answer would be instructions, a glossary entry or a definition with nothing about the market's demand, players, prices or direction.
@@ -526,13 +569,13 @@ Return only JSON of this shape: {"screen": [[n, verdict, note], ...]}"""
 SCREEN_VERDICTS = ("keep", "off_market", "individual", "career", "how_to", "brand_support", "duplicate", "fixed_section")
 
 
-def _screen_call(market, context, items, logger):
+def _screen_call(market, context, items, logger, scope=None):
     """items: [(n, topic dict)]. Returns {n: (verdict, note)} for valid entries only."""
     lines = []
     for n, t in items:
         lines.append(f"#{n} | {t['topic']} | {t['analyst_question']} | {t['intel']} | "
                      + "; ".join(t["phrases"][:5]))
-    user = (f"Market: {market}\n\nThe blog this is for:\n{context}\n\n"
+    user = (f"{_market_block(market, scope)}\n\nThe blog this is for:\n{context}\n\n"
             "Topics (#n | topic | analyst_question | intel | member phrases):\n" + "\n".join(lines))
     data = llm.chat_json(SCREEN_SYSTEM, user, call_name="topic_gap_screen",
                          logger=logger, temperature=0, max_tokens=6000)
@@ -550,15 +593,15 @@ def _screen_call(market, context, items, logger):
     return got
 
 
-def screen_topics(market, context, topics, logger):
+def screen_topics(market, context, topics, logger, scope=None):
     """Screen grouped topics. Returns (kept, screened_out); sets t['screen'] on every topic."""
     pool = [t for t in topics if t.get("topic") != "Ungrouped research phrases"]
     items = list(enumerate(pool, 1))
-    got = _screen_call(market, context, items, logger) if items else {}
+    got = _screen_call(market, context, items, logger, scope) if items else {}
     missing = [(n, t) for n, t in items if n not in got]
     if missing:
         logger.info(f"[screen] re-sending {len(missing)} missing/invalid topics")
-        got.update(_screen_call(market, context, missing, logger))
+        got.update(_screen_call(market, context, missing, logger, scope))
     for n, t in items:
         v, note = got.get(n, ("keep", "not screened"))
         t["screen"] = {"verdict": v, "note": note}
@@ -576,18 +619,24 @@ def screen_topics(market, context, topics, logger):
     return kept, screened_out
 
 
-def mine(market: str, context: str, logger, refresh: bool = False) -> dict:
+CACHE_VERSION = 3
+
+
+def mine(market: str, context: str, logger, refresh: bool = False, segments_text: str | None = None,
+         has_report: bool = False) -> dict:
     """Mine, label, group and screen the searched topics for `market`. `context` is the blog's title plus opening text.
+    Searching is driven by the market's own name; with a CMI report its segments are searched only when the
+    market's own names give too few topics.
     Returns the same dict the prototype wrote to step1.json."""
     core = pipeline._market_core(market)
     slug = slugify(core)
-    cache = CACHE / slug / "suggestions.json"
+    cache = CACHE / slug / ("suggestions_cmi.json" if has_report else "suggestions_nocmi.json")
     raw = None
     frozen = config.TOPIC_FROZEN
     if cache.exists() and (frozen or (not refresh
                                       and time.time() - cache.stat().st_mtime < 7 * 86400)):
         raw = json.loads(cache.read_text(encoding="utf-8"))
-        if "parents" not in raw:
+        if "parents" not in raw or raw.get("version") != CACHE_VERSION:
             raw = None
     if frozen and raw is None:
         raise RuntimeError(f"frozen mode: no saved search queries for {market} at {cache}")
@@ -595,31 +644,59 @@ def mine(market: str, context: str, logger, refresh: bool = False) -> dict:
         phrases, answered, total = raw["phrases"], raw["answered"], raw["total"]
         synonyms, parents = raw["synonyms"], raw["parents"]
         alternatives, dropped = raw["alternatives"], raw.get("dropped_synonyms", [])
+        segments = raw.get("segments", [])
         counts = raw["engine_counts"]
         logger.info(f"Reusing cached suggestions ({len(phrases)} phrases).")
     else:
-        plan = plan_terms(market, context, logger)
+        plan = plan_terms(market, context, logger,
+                          segments_text=segments_text if has_report else None)
         parents, alternatives = plan["parents"], plan["alternatives"]
-        synonyms, dropped = validate_synonyms(plan["synonyms"], logger)
-        phrases, counts, answered, total = harvest(market, core, synonyms, parents,
-                                                   alternatives, logger)
+        synonyms, dropped = validate_terms(plan["synonyms"], logger, label="Synonyms")
+        segments, _ = validate_terms(plan["segments"], logger, label="Segments")
+        phrases, counts, answered, total = harvest(market, core, synonyms, parents, alternatives, logger)
         cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps({"phrases": phrases, "answered": answered, "total": total,
-                                     "synonyms": synonyms, "dropped_synonyms": dropped,
-                                     "parents": parents, "alternatives": alternatives,
-                                     "engine_counts": counts}, indent=2),
-                         encoding="utf-8")
+        raw = {"version": CACHE_VERSION, "phrases": phrases, "answered": answered, "total": total,
+               "synonyms": synonyms, "dropped_synonyms": dropped,
+               "parents": parents, "alternatives": alternatives,
+               "segments": segments,
+               "engine_counts": counts}
+        cache.write_text(json.dumps(raw, indent=2), encoding="utf-8")
     phrases = finalize(phrases)
     if len(phrases) > QUERY_LIMIT:
         logger.info(f"Query limit: keeping the {QUERY_LIMIT} most-searched of {len(phrases)} phrases")
         phrases = phrases[:QUERY_LIMIT]
-    label_phrases(market, phrases, context, logger)
+    scope = {"parts": list(synonyms)}
+    label_phrases(market, phrases, context, logger, scope=scope)
     research_ph = [d for d in phrases if d.get("kind") == "research"]
-    topics = group_research(market, research_ph, context, logger)
-    topics, screened_out = screen_topics(market, context, topics, logger)
+    topics = group_research(market, research_ph, context, logger, scope=scope)
+    topics, screened_out = screen_topics(market, context, topics, logger, scope=scope)
+    segments_searched = False
+    if has_report and segments and len(topics) < config.TOPIC_MIN_KEPT:
+        logger.info(f"Only {len(topics)} topic(s) from the market's own names; "
+                    f"also searching its segments: {segments}")
+        seg_raw = raw.get("segment_phrases") if raw else None
+        if seg_raw is None:
+            seg_raw, _c, _a, _t = harvest_terms(segments, logger)
+            if not frozen and cache.exists():
+                fresh = json.loads(cache.read_text(encoding="utf-8"))
+                fresh["segment_phrases"] = json.loads(json.dumps(seg_raw))
+                cache.write_text(json.dumps(fresh, indent=2), encoding="utf-8")
+        have = {d["phrase"] for d in phrases}
+        new = finalize([d for d in seg_raw if d["phrase"] not in have])
+        if len(new) > QUERY_LIMIT:
+            new = new[:QUERY_LIMIT]
+        scope["parts"] = list(synonyms) + list(segments)
+        label_phrases(market, new, context, logger, scope=scope)
+        phrases = phrases + new
+        research_ph = [d for d in phrases if d.get("kind") == "research"]
+        topics = group_research(market, research_ph, context, logger, scope=scope)
+        topics, screened_out = screen_topics(market, context, topics, logger, scope=scope)
+        segments_searched = True
     result = {"market": market, "core": core, "requests_answered": answered,
               "requests_total": total, "synonyms": synonyms, "dropped_synonyms": dropped,
               "parents": parents, "alternatives": alternatives,
+              "segments": segments, "segments_searched": segments_searched,
+              "scope": scope,
               "engine_counts": counts, "phrases": phrases, "topics": topics,
               "screened_out": screened_out}
     return result

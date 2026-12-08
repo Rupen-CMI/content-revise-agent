@@ -22,6 +22,7 @@ _null_logger.propagate = False
 
 _UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 _HEADERS = {"User-Agent": _UA, "Accept-Language": "en-US,en;q=0.9"}
+_CLIENT = httpx.Client(headers=_HEADERS)  # one pooled connection set for all suggest lookups
 _REQUEST_TIMEOUT_S = 6.0
 _REQUEST_GAP_S = 0.25  # light pacing between autosuggest calls — low volume, but still polite
 
@@ -208,7 +209,7 @@ def rank_questions(raw_questions: list[str], core: str, subheading_limit: int = 
 
 def _suggest(url: str, params: dict, logger: logging.Logger, label: str) -> list[str]:
     try:
-        r = httpx.get(url, params=params, headers=_HEADERS, timeout=_REQUEST_TIMEOUT_S)
+        r = _CLIENT.get(url, params=params, timeout=_REQUEST_TIMEOUT_S)
         r.raise_for_status()
         data = r.json()
         return [str(s) for s in (data[1] if isinstance(data, list) and len(data) > 1 else [])]
