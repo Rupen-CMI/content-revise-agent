@@ -21,7 +21,7 @@ WRITE_TOPIC_SYSTEM = (
 
 _KEYWORDS = """KEYWORDS
 1. The market name is the primary keyword. It appears in the lead-in and in the snapshot block, and in a topic section only where the sentence is about the market as a whole. It is never added to a sentence just to place it, and appears at most once per paragraph. The title is the one exception: it carries the market's name without the word Market (see the title rule).
-2. Each topic's main searched phrase is its secondary keyword. It appears once in that topic's own section, where it reads as natural prose: its words may change order and form and take joining words, or it may be the heading when written as a question.
+2. Each topic's main searched phrase, where one is given, is its secondary keyword; a topic showing (none) has no secondary keyword and none is added. It appears once in that topic's own section, where it reads as natural prose: its words may change order and form and take joining words, or it may be the heading when written as a question.
 3. Each topic's long-tail keyword, where one is given, is placed the same way, in a different sentence from its secondary keyword. Its content words sit in one sentence that reads as ordinary prose. It is never pasted in as a run of nouns.
 4. When a keyword cannot be written as natural prose in that section, leave it out. Never bend a sentence, invent a claim or add a sentence to fit a keyword.
 5. A topic's secondary and long-tail keywords belong to its own section only (the title may still use TOPIC 1's main searched phrase); elsewhere say the idea in other words.
@@ -212,7 +212,7 @@ def build_prompt(market_name, report, inp, topics, sponsor, today=None, growth=N
     for n, t in enumerate(topics, 1):
         phrases = [str(p) for p in (t.get("phrases") or [])]
         lt = lt_by_topic.get(t["id"])
-        sec = keywords.secondary_for(t)
+        sec = keywords.planned_secondary(inp, t)
         skip = {sec, " ".join((lt or "").split())}
         own = [i for i in items if i.get("topic") == t["id"]]
         topic_blocks.append(
@@ -221,7 +221,7 @@ def build_prompt(market_name, report, inp, topics, sponsor, today=None, growth=N
             f"topic: {t.get('topic', '')}\n"
             f"analyst question: {t.get('analyst_question', '')}\n"
             f"length: {topic_range(_fact_weight(own, t['id']))[0]}-{topic_range(_fact_weight(own, t['id']))[1]} words\n"
-            f"main searched phrase (its secondary keyword): {sec}\n"
+            f"main searched phrase (its secondary keyword): {sec or '(none)'}\n"
             f"long-tail keyword: {lt or '(none)'}\n"
             f"other searched phrases (context): {'; '.join([p for p in phrases if ' '.join(p.split()) not in skip][:4]) or '(none)'}\n"
             f"Facts for this topic:\n{_fact_block(own)}")
@@ -295,7 +295,7 @@ def retitle(title: str, basis: list, market_name: str, inp, topics: list[dict], 
     blocks = []
     for n, t in enumerate(topics, 1):
         own = [i for i in items if i.get("topic") == t["id"]]
-        blocks.append(f"TOPIC {n}\ntopic: {t.get('topic', '')}\nmain searched phrase: {keywords.secondary_for(t)}\n"
+        blocks.append(f"TOPIC {n}\ntopic: {t.get('topic', '')}\nmain searched phrase: {keywords.planned_secondary(inp, t) or '(none)'}\n"
                       f"Facts for this topic:\n{_fact_block(own)}")
     prompt = (f"The market: {full_name}\n\nThe post's current title fails these checks:\n- " + "\n- ".join(hard) +
               f"\nCurrent title: {title}\n\nWrite a new title. The title: {_title_rule(bare, full_name)}\n"

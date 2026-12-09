@@ -255,6 +255,42 @@ def _parse_event(value) -> tuple[datetime | None, str]:
     return None, ""
 
 
+_BASELINE_YEAR = re.compile(
+    r"\b(since|from|between|than|compared|versus|vs\.?|baseline|base year|over)\b((?:\W+[A-Za-z]+){0,3}?)\W+(?:19|20)\d{2}\b",
+    re.I)
+
+
+def _without_baseline_years(text: str) -> str:
+    """The text with years used as a comparison baseline ("since 2006", "compared with 2019") taken out, so they
+    do not make a current statement look old."""
+    return _BASELINE_YEAR.sub(lambda m: m.group(1) + m.group(2), text or "")
+
+
+def _quote_states_date(quote: str, event: datetime) -> bool:
+    """Does the quote itself carry the event's date: a month name next to the year, or the year in a numeric date?"""
+    y = str(event.year)
+    months = "|".join(m[:3] for m in _MONTHS)
+    if re.search(rf"\b(?:{months})[a-z]*\.?\s+(?:\d{{1,2}}(?:st|nd|rd|th)?,?\s+)?{y}\b", quote, re.I):
+        return True
+    if re.search(rf"\b\d{{1,2}}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:{months})[a-z]*\.?,?\s+{y}\b", quote, re.I):
+        return True
+    return bool(re.search(rf"\b{y}[-/.]\d{{1,2}}\b|\b\d{{1,2}}[-/.]\d{{1,2}}[-/.]{y}\b|\b\d{{1,2}}[-/.]{y}\b", quote))
+
+
+def _event_is_page_date(event: datetime | None, precision: str, reported: datetime | None, quote: str) -> bool:
+    """The model often copies the article's header date as the event date. True when the event date is the page's
+    publish date (same day, or same month for month precision) and the quote does not itself state it."""
+    if not event or not reported:
+        return False
+    if precision == "day":
+        same = event.date() == reported.date()
+    elif precision == "month":
+        same = (event.year, event.month) == (reported.year, reported.month)
+    else:
+        return False
+    return same and not _quote_states_date(quote, event)
+
+
 def when_words(value: str) -> str:
     """"2025-10-24" -> "24 October 2025", "2025-10" -> "October 2025", "2025" -> "2025", else ""."""
     v = str(value or "").strip()
@@ -352,8 +388,14 @@ def _select_topic(topic: dict, hits: list, psg: list, market: str, today: dateti
             reason = r
         event, precision = _parse_event(f.get("event_date"))
         reported = h.date.replace(tzinfo=None) if h.date else None
+        if _event_is_page_date(event, precision, reported, quote):
+            event, precision = None, ""
         ref = event or reported
         if ref and (now - ref).days > 365:
+            drop["old"] += 1
+            continue
+        # a recent page can still state an outdated fact in its own words (old month/quarter event, or a past year)
+        if facts._has_stale_event(quote, now.date()) or facts._is_historical(_without_baseline_years(quote), now.date()):
             drop["old"] += 1
             continue
         raw_event = _norm(f.get("event_date")) if event else ""
@@ -409,7 +451,7 @@ def select(topics: list[dict], hits_by_topic: dict[str, list], market: str, logg
 
 
 def build_inputs(market_name: str, fact_sheet: dict, items: list[dict], clients=(), topics=()) -> planning.PlanInputs:
-    kw = keywords.plan(topics, items)
+    kw = keywords.plan(topics, items, market_name)
     allitems: dict[str, dict] = {}
     for f in facts.flatten_fact_sheet(fact_sheet):
         allitems[f["id"]] = {**f, "tags": [], "detail": "", "sections": {"report_context"}}

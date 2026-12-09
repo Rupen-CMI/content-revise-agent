@@ -74,9 +74,16 @@ def longtail_for(topic, support: str | None = None) -> str | None:
     return next((p for p in kept if len(engines.get(p) or []) >= 2), kept[0] if kept else None)
 
 
-def plan(topics, items=None) -> list[dict]:
+def planned_secondary(inp, topic) -> str:
+    """The secondary keyword the plan kept for this topic (inp.secondary_pool = [(phrase, topic_id)]); "" when it has none."""
+    tid = topic.get("id") if hasattr(topic, "get") else topic
+    return next((p for p, t in (getattr(inp, "secondary_pool", None) or []) if t == tid and p), "")
+
+
+def plan(topics, items=None, market: str = "") -> list[dict]:
     """One {topic, secondary, longtail} per topic; a long-tail repeating an earlier keyword's words is dropped.
-    When items (fact dicts) are given, a long-tail is chosen only if that topic's facts cover its added words."""
+    When items (fact dicts) are given, a long-tail is chosen only if that topic's facts cover its added words, and the secondary
+    is "" unless its content words (beyond the market's own words) are covered by that topic's facts."""
     support = None
     if items is not None:
         support = {}
@@ -87,8 +94,10 @@ def plan(topics, items=None) -> list[dict]:
     out, seen = [], []
     for t in topics:
         sec = secondary_for(t)
+        if sec and support is not None and not _covered(_content(sec) - _content(market), support.get(t["id"], "")):
+            sec = ""
         lt = longtail_for(t, None if support is None else support.get(t["id"], ""))
-        seen.append(_content(sec))
+        seen.append(_content(secondary_for(t)))
         if lt and _content(lt) in seen:
             lt = None
         if lt:

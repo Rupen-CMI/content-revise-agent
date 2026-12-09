@@ -212,7 +212,7 @@ def run_topic_checks(title, title_basis, sections, faq, inp, report, sponsor, to
 
     no_phrase = []
     for t in topics:
-        sec = keywords.secondary_for(t)
+        sec = keywords.planned_secondary(inp, t)
         if t["id"] in topic_sections and sec and not (checks.keyword_used(text_of(t["id"]), sec)
                                                        or checks.keyword_used(heading_of(t["id"]), sec)):
             no_phrase.append(f"{t['id']}: {sec!r}")

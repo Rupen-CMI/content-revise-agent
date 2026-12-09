@@ -33,15 +33,19 @@ _EXCL = ("end", "user", "application", "industry", "vertical", "region", "countr
 
 
 def _awords(s: str) -> list[str]:
-    return re.findall(r"[a-z0-9]+", s.lower())
+    """Lower-case words; hyphens, slashes, underscores and other punctuation separate words, so "Pre-Employment" and
+    "pre employment" give the same words. Anchors and sentences both go through this."""
+    s = re.sub(r"[-‐-―/_]+", " ", s.lower())
+    return re.findall(r"[a-z0-9]+", s)
 
 
 def _norm(s: str) -> str:
     return re.sub(r"\s+", " ", s.lower()).strip()
 
 
-def anchor_terms(market: str, scope: dict | None, fact_sheet: dict | None) -> list[str]:
-    """The words that show a sentence is about this market: its name, scope parts, players and segment names."""
+def anchor_terms(market: str, scope: dict | None, fact_sheet: dict | None, extra: list[str] = ()) -> list[str]:
+    """The words that show a sentence is about this market: its name, scope parts, players and segment names, plus any
+    extra phrases (the run's scope keywords and candidate market names)."""
     rep = (market or "").lower().strip()
     anchors = [rep]
     if rep.endswith(" market"):
@@ -56,6 +60,7 @@ def anchor_terms(market: str, scope: dict | None, fact_sheet: dict | None) -> li
             if str(it).lower() in ("others", "other"):
                 continue
             anchors.append(str(it).lower())
+    anchors += [str(e).lower().strip() for e in (extra or ()) if e]
     return list(dict.fromkeys(a for a in anchors if a.strip()))
 
 
@@ -161,50 +166,62 @@ def clean(hits_by_topic: dict[str, list], anchors_by_topic: "dict[str, list[str]
     out: dict[str, list] = {}
     for tid, hits in hits_by_topic.items():
         rem = removed.get(tid, {})
-        anchored = anchors_of(tid)
-        kept: list = []
-        dropped_articles = 0
-        for i, h in enumerate(hits):
-            recs = prepared.get((tid, i))
-            if recs is None:  # page not read: title + snippet (or excerpt) stands in
-                text = getattr(h, "excerpt", "") or f"{h.title}. {h.snippet}".strip()
-                if anchored is None or any(anchored(x) for x in sentsplit.split(text)):
-                    paras = []
-                else:
-                    dropped_articles += 1
-                    continue
-            else:
-                host = urlparse(h.url).netloc
-                new_recs = []
-                for keep in recs:
-                    k2 = []
-                    for s in keep:
-                        if len(urls_of[(host, _norm(s))]) >= 2:
-                            rem["template"] = rem.get("template", 0) + 1
-                        else:
-                            k2.append(s)
-                    new_recs.append(k2)
-                if anchored is not None:
-                    flags = [any(anchored(s) for s in r) for r in new_recs]
-                    if sum(1 for r in new_recs for s in r if anchored(s)) < 2:
-                        dropped_articles += 1
-                        continue
-                    paras = [" ".join(r) for j, r in enumerate(new_recs)
-                             if r and (flags[j] or (j > 0 and flags[j - 1]) or (j + 1 < len(new_recs) and flags[j + 1]))]
-                else:
-                    paras = [" ".join(r) for r in new_recs if r]
-                if not paras:
-                    dropped_articles += 1
-                    continue
-            kept.append(types.SimpleNamespace(
-                title=h.title, snippet=h.snippet, url=h.url, source=getattr(h, "source", ""),
-                host=getattr(h, "host", ""), date=getattr(h, "date", ""),
-                excerpt=getattr(h, "excerpt", "") if recs is None else "", paragraphs=paras, _orig=i))
+        kept, dropped_articles = _build(tid, hits, prepared, urls_of, rem, anchors_of(tid))
+        if anchors_of(tid) is not None and len(kept) < 3:
+            all_kept, _ = _build(tid, hits, prepared, urls_of, {}, None)
+            if len(all_kept) > len(kept):
+                logger.info(f"[passages] {tid}: anchor rules would leave {len(kept)} article(s); "
+                            f"kept all {len(all_kept)} prose-filtered")
+                kept = all_kept
         out[tid] = kept
         reasons = ", ".join(f"{k} {v}" for k, v in sorted(rem.items())) or "none"
         logger.info(f"[passages] {tid}: clutter filter kept {len(kept)}/{len(hits)} article(s); sentences removed: "
                     f"{reasons}; articles dropped by anchor rules: {dropped_articles}")
     return out
+
+
+def _build(tid: str, hits: list, prepared: dict, urls_of: dict, rem: dict, anchored) -> tuple[list, int]:
+    """The stand-ins for one topic's hits under the anchor predicate (None = no anchor rules), and how many articles
+    the anchor rules or an empty text dropped."""
+    kept: list = []
+    dropped_articles = 0
+    for i, h in enumerate(hits):
+        recs = prepared.get((tid, i))
+        if recs is None:  # page not read: title + snippet (or excerpt) stands in
+            text = getattr(h, "excerpt", "") or f"{h.title}. {h.snippet}".strip()
+            if anchored is None or any(anchored(x) for x in sentsplit.split(text)):
+                paras = []
+            else:
+                dropped_articles += 1
+                continue
+        else:
+            host = urlparse(h.url).netloc
+            new_recs = []
+            for keep in recs:
+                k2 = []
+                for s in keep:
+                    if len(urls_of[(host, _norm(s))]) >= 2:
+                        rem["template"] = rem.get("template", 0) + 1
+                    else:
+                        k2.append(s)
+                new_recs.append(k2)
+            if anchored is not None:
+                flags = [any(anchored(s) for s in r) for r in new_recs]
+                if sum(1 for r in new_recs for s in r if anchored(s)) < 2:
+                    dropped_articles += 1
+                    continue
+                paras = [" ".join(r) for j, r in enumerate(new_recs)
+                         if r and (flags[j] or (j > 0 and flags[j - 1]) or (j + 1 < len(new_recs) and flags[j + 1]))]
+            else:
+                paras = [" ".join(r) for r in new_recs if r]
+            if not paras:
+                dropped_articles += 1
+                continue
+        kept.append(types.SimpleNamespace(
+            title=h.title, snippet=h.snippet, url=h.url, source=getattr(h, "source", ""),
+            host=getattr(h, "host", ""), date=getattr(h, "date", ""),
+            excerpt=getattr(h, "excerpt", "") if recs is None else "", paragraphs=paras, _orig=i))
+    return kept, dropped_articles
 
 
 def _default_embed(texts: list[str]):
