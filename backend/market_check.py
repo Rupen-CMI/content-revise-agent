@@ -18,7 +18,7 @@ import prompts
 
 _MAX_NAMES = 10
 _MIN_FIRMS = 2
-_POOL_MAX = 20
+_POOL_MAX = 30
 _EMBED_CAP = 400
 _QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
 _QUALIFIER = re.compile(
@@ -38,6 +38,22 @@ def _title_case(s: str) -> str:
     words = s.split()
     return " ".join(w if w.isupper() and len(w) > 1 else (w.lower() if i and w.lower() in _SMALL else w[:1].upper() + w[1:].lower())
                     for i, w in enumerate(words))
+
+
+_LABEL_DROP = {w[:-1] if len(w) > 3 and w.endswith("s") else w for w in (
+    "market markets report reports size share analysis industry forecast global trend trends outlook growth statistic statistics "
+    "research insight insights overview").split()}
+_LABEL_SMALL = {"and", "the", "of", "by", "to", "in", "for"}
+
+
+def _label_tokens(toks: list) -> tuple:
+    """Slug tokens for the display label: keep product/offer words (services, software ...), drop report boilerplate and edge small words."""
+    out = [t for t in toks if (t[:-1] if len(t) > 3 and t.endswith("s") else t) not in _LABEL_DROP]
+    while out and out[0] in _LABEL_SMALL:
+        out.pop(0)
+    while out and out[-1] in _LABEL_SMALL:
+        out.pop()
+    return tuple(out)
 
 
 def _build_index(logger: logging.Logger, files: list) -> dict:
@@ -64,13 +80,14 @@ def _build_index(logger: logging.Logger, files: list) -> dict:
             if not key:
                 continue
             hosts_of.setdefault(key, set()).add(host)
-            labels.setdefault(key, Counter())[tuple(t for t in toks if sitemaps._stem(t) not in sitemaps.GENERIC)] += 1
+            lab = _label_tokens(toks) or tuple(t for t in toks if sitemaps._stem(t) not in sitemaps.GENERIC)
+            labels.setdefault(key, Counter())[lab] += 1
     index = {k: {"hosts": h, "label": " ".join(labels[k].most_common(1)[0][0])} for k, h in hosts_of.items()}
     logger.info(f"[market-check] sitemap index built in {time.time() - t0:.1f}s: {len(index)} market keys from {n_files} host file(s)")
     return index
 
 
-_CACHE_NAME = "_market_index.pkl"
+_CACHE_NAME = "_market_index_v2.pkl"
 
 
 def _sitemap_files() -> list:
@@ -104,7 +121,10 @@ def _get_index(logger: logging.Logger) -> dict:
     global _INDEX
     with _index_lock:
         if _INDEX is None:
-            _INDEX = _load_or_build(logger)
+            index = _load_or_build(logger)
+            if not index:
+                return index        # an empty index is not kept, so a later call retries
+            _INDEX = index
         return _INDEX
 
 
@@ -115,8 +135,9 @@ def _key(text: str) -> frozenset:
 
 
 def check_name(name: str, logger: logging.Logger) -> dict:
-    """{"name", "firms": [research hosts whose saved sitemap lists a report on this market], "seen": []}. Never raises."""
-    result = {"name": name, "firms": [], "seen": []}
+    """{"name", "firms": [hosts listing a report on exactly this market], "near_firms": [hosts listing a report whose market key is
+    this one plus ONE extra non-generic word], "seen": []}. Never raises."""
+    result = {"name": name, "firms": [], "near_firms": [], "seen": []}
     try:
         import external_reports
         core = external_reports._market_core(name)
@@ -125,10 +146,15 @@ def check_name(name: str, logger: logging.Logger) -> dict:
         hosts: set[str] = set()
         for k in keys:
             hosts |= index.get(k, {}).get("hosts", set())
+        near: set[str] = set()
+        for ik, v in index.items():
+            if any(k < ik and len(ik - k) == 1 for k in keys):
+                near |= v.get("hosts", set())
         result["firms"] = sorted(hosts)
+        result["near_firms"] = sorted(near - hosts)
     except Exception as e:  # noqa: BLE001 - a check must never break Step 1
         logger.warning(f"[market-check] check for {name!r} failed: {e}")
-        result["firms"] = []
+        result["firms"], result["near_firms"] = [], []
     return result
 
 
@@ -187,13 +213,24 @@ def _pick_from_pool(orient: dict, pool: list[tuple[str, int]], logger: logging.L
     return reply if isinstance(reply, dict) else {}
 
 
+def _apply(orient: dict, picked: str, returned: list, real: list, info: dict, own: str) -> None:
+    orient["own_market"] = picked
+    orient["candidate_markets"] = _dedupe([picked] + returned + real)[:_MAX_NAMES]
+    sm = orient.get("suggested_markets")
+    if isinstance(sm, dict):
+        sm["tier1"] = _dedupe([picked] + [t for t in (sm.get("tier1") or []) if isinstance(t, str)])[:3]
+    info["replaced"] = own
+
+
 def verify_orient(orient: dict, logger: logging.Logger) -> dict:
     """Check the orient's market names against the rival firms' saved sitemaps and fix the own market when it is not a real, published market.
     Never raises: on any failure the orient is returned unchanged."""
     try:
         own = str(orient.get("own_market") or "").strip()
         cands = [c for c in (orient.get("candidate_markets") or []) if isinstance(c, str)]
-        names = _dedupe([own] + cands)[:_MAX_NAMES]
+        tiers = [t for k in ("tier1", "tier2", "tier3") for t in ((orient.get("suggested_markets") or {}).get(k) or [])
+                 if isinstance(t, str)] if isinstance(orient.get("suggested_markets"), dict) else []
+        names = _dedupe([own] + cands + tiers)[:_MAX_NAMES]
         if not names:
             return orient
         if not _get_index(logger):
@@ -201,9 +238,11 @@ def verify_orient(orient: dict, logger: logging.Logger) -> dict:
             return orient
         with ThreadPoolExecutor(3) as ex:
             checks = list(ex.map(lambda n: check_name(n, logger), names))
-        counts = {c["name"]: len(c["firms"]) for c in checks}
-        for n in names:
-            logger.info(f"[market-check] {n}: {counts[n]} research firm(s)" + (" — real" if counts[n] >= _MIN_FIRMS else " — not found"))
+        counts = {c["name"]: len(set(c["firms"]) | set(c.get("near_firms") or [])) for c in checks}
+        for c in checks:
+            n = c["name"]
+            logger.info(f"[market-check] {n}: {len(c['firms'])} exact + {len(c.get('near_firms') or [])} near research firm(s)"
+                        + (" — real" if counts[n] >= _MIN_FIRMS else " — not found"))
         real = [n for n in names if counts[n] >= _MIN_FIRMS]
         own_real = bool(own) and own in real
         info = {"checked": counts, "own_market_real": own_real, "replaced": ""}
@@ -214,12 +253,44 @@ def verify_orient(orient: dict, logger: logging.Logger) -> dict:
             return orient
         pool_map: dict[str, tuple[str, int]] = {n.lower(): (n, counts[n]) for n in real}
         query = f'{orient.get("topic_summary") or ""} {orient.get("client_offer") or ""}'.strip()
-        related = related_names(_orient_words(orient, names), limit=30, query=query, logger=logger)
-        for r in related:
+        related = None
+        extra_pool: list[dict] = []
+        if vectors_ready():
+            try:
+                related = meaning_names(query, min_firms=1, limit=_POOL_MAX, min_score=0, prefix=True) if query else []
+                own_core = re.sub(r"\bmarkets?$", "", own, flags=re.I).strip()
+                own_rel = (meaning_names(own_core, min_firms=1, limit=10, min_score=0) or []) if own_core else []
+                best_of: dict[str, dict] = {}
+                for r in (related or []) + own_rel:
+                    if r["name"].lower() not in best_of or r["score"] > best_of[r["name"].lower()]["score"]:
+                        best_of[r["name"].lower()] = r
+                extra_pool = sorted(best_of.values(), key=lambda r: -r["score"])
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"[market-check] meaning pool failed, using the word pool: {e}")
+                related = None
+        if related is None:
+            related = related_names(_orient_words(orient, names), min_firms=1, limit=_POOL_MAX, query=query, logger=logger)
+            extra_pool = related
+        if real and query and related and related[0]["score"]:
+            try:
+                import reports
+                vecs = reports.embed([_QUERY_PREFIX + query] + list(real))
+                cscore = dict(zip(real, (vecs[1:] @ vecs[0]).tolist()))
+                best_pool = max(r["score"] for r in related)
+                best = max(real, key=lambda n: cscore[n])
+                if cscore[best] >= best_pool:
+                    logger.info(f"[market-check] real candidate {best!r} (meaning {cscore[best]:.3f}) is at least as close as the best pool name "
+                                f"({best_pool:.3f}); used without a re-pick")
+                    _apply(orient, best, [], real, info, own)
+                    return orient
+                logger.info(f"[market-check] best real candidate {best!r} ({cscore[best]:.3f}) is below the best pool name ({best_pool:.3f}); re-picking")
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"[market-check] candidate meaning check failed: {e}")
+        for r in extra_pool:
             pool_map.setdefault(r["name"].lower(), (r["name"], r["firms"]))
         # real names first, then the related names in their meaning order
-        order = {n.lower(): i for i, n in enumerate(list(real) + [r["name"] for r in related])}
-        pool = sorted(pool_map.values(), key=lambda p: order.get(p[0].lower(), 999))[:_POOL_MAX + len(real)]
+        order = {n.lower(): i for i, n in enumerate(list(real) + [r["name"] for r in extra_pool])}
+        pool = sorted(pool_map.values(), key=lambda p: order.get(p[0].lower(), 999))[:_POOL_MAX]
         logger.info("[market-check] pool for the re-pick: " + "; ".join(f"{n} ({c})" for n, c in pool))
         pool_names = [n for n, _ in pool]
         if not pool_names:
@@ -233,14 +304,110 @@ def verify_orient(orient: dict, logger: logging.Logger) -> dict:
             return orient
         returned = [by_low[c.strip().lower()] for c in (reply.get("candidate_markets") or [])
                     if isinstance(c, str) and c.strip().lower() in by_low]
-        orient["own_market"] = picked
-        orient["candidate_markets"] = _dedupe([picked] + returned + real)[:_MAX_NAMES]
-        sm = orient.get("suggested_markets")
-        if isinstance(sm, dict):
-            sm["tier1"] = _dedupe([picked] + [t for t in (sm.get("tier1") or []) if isinstance(t, str)])[:3]
-        info["replaced"] = own
+        _apply(orient, picked, returned, real, info, own)
         logger.info(f"[market-check] own market {own!r} replaced by {picked!r}")
         return orient
     except Exception as e:  # noqa: BLE001
         logger.warning(f"[market-check] verification failed, keeping the orient as is: {e}")
         return orient
+
+
+# ---- meaning-based name suggestions: every real market name embedded once (name vs name, no query prefix) ----
+_VECS_NAME = "_market_vecs.npz"
+_VECS: dict | None = None
+_build_lock = threading.Lock()
+
+
+def _sig() -> list:
+    return [(f.name, f.stat().st_mtime) for f in _sitemap_files()]
+
+
+def _try_load() -> bool:
+    """Load the saved name vectors into memory when their source signature matches the current sitemap files."""
+    global _VECS
+    try:
+        import numpy as np
+        path = config.SITEMAP_DIR / _VECS_NAME
+        if not path.exists():
+            return False
+        with np.load(path, allow_pickle=False) as z:
+            if json.loads(str(z["sig"])) != json.loads(json.dumps(_sig())):
+                return False
+            _VECS = {"vecs": z["vecs"], "labels": [str(x) for x in z["labels"]], "firms": z["firms"].astype(int)}
+        return True
+    except Exception:  # noqa: BLE001 - missing, stale or unreadable: not ready
+        return False
+
+
+def vectors_ready() -> bool:
+    return _VECS is not None or _try_load()
+
+
+def build_vectors(logger: logging.Logger, batch: int = 512) -> bool:
+    """Embed the label of every index entry with >= 2 firms and save them. Skips when a current file exists. One build at a time."""
+    global _VECS
+    if not _build_lock.acquire(blocking=False):
+        logger.info("[market-check] name vectors are already being built")
+        return False
+    try:
+        if _try_load():
+            logger.info("[market-check] name vectors loaded from file")
+            return True
+        import numpy as np
+        import reports
+        t0 = time.time()
+        sig = _sig()
+        logger.info("[market-check] building name vectors ...")
+        rows = [(v["label"], len(v["hosts"])) for v in _get_index(logger).values() if len(v["hosts"]) >= _MIN_FIRMS and v["label"].strip()]
+        labels = [r[0] for r in rows]
+        parts = []
+        for i in range(0, len(labels), batch):
+            parts.append(reports.embed(labels[i:i + batch]).astype(np.float16))
+        vecs = np.concatenate(parts) if parts else np.zeros((0, 1), dtype=np.float16)
+        firms = np.asarray([r[1] for r in rows], dtype=np.int32)
+        path = config.SITEMAP_DIR / _VECS_NAME
+        tmp = path.with_name(path.name + ".tmp.npz")
+        np.savez(tmp, vecs=vecs, labels=np.asarray(labels), firms=firms, sig=np.asarray(json.dumps(sig)))
+        tmp.replace(path)
+        _VECS = {"vecs": vecs, "labels": labels, "firms": firms}
+        logger.info(f"[market-check] name vectors built in {time.time() - t0:.0f}s: {len(labels)} names")
+        return True
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"[market-check] could not build the name vectors: {e}")
+        return False
+    finally:
+        _build_lock.release()
+
+
+def start_vectors_build(logger: logging.Logger) -> threading.Thread:
+    t = threading.Thread(target=build_vectors, args=(logger,), name="market-vecs", daemon=True)
+    t.start()
+    return t
+
+
+def meaning_names(query: str, min_firms: int = _MIN_FIRMS, limit: int = 8, min_score: float = 0.65,
+                  prefix: bool = False) -> list[dict] | None:
+    """Real market names closest in meaning to the query, [{"name","firms","score"}] best first; None when the vectors are not ready."""
+    if not vectors_ready():
+        return None
+    import numpy as np
+    import reports
+    q = (_QUERY_PREFIX if prefix else "") + str(query or "").strip()
+    qv = np.asarray(reports.embed([q])[0], dtype=np.float32)
+    data = _VECS
+    scores = data["vecs"].astype(np.float32) @ qv
+    out, seen = [], set()
+    for i in np.argsort(-scores):
+        sc = float(scores[i])
+        if sc < min_score:
+            break
+        if int(data["firms"][i]) < min_firms:
+            continue
+        name = f"{_title_case(data['labels'][i])} Market"
+        if name.lower() in seen:
+            continue
+        seen.add(name.lower())
+        out.append({"name": name, "firms": int(data["firms"][i]), "score": round(sc, 3)})
+        if len(out) >= limit:
+            break
+    return out

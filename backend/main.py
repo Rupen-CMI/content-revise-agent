@@ -1528,6 +1528,28 @@ def _step2_topics(run: RunState) -> dict:
             "report_mode": run.report_mode}
 
 
+def _orient_vocabulary(run: RunState) -> list[str]:
+    """Extra market vocabulary for the source-passage anchors: the orient scope keywords and the bare candidate
+    market names. Single words that are generic or shorter than 4 letters would match anything and are left out."""
+    from topic_gap import sitemaps
+    orient = run.orient if isinstance(run.orient, dict) else {}
+    raw = [k for k in (orient.get("scope_keywords") or []) if isinstance(k, str)]
+    for c in orient.get("candidate_markets") or []:
+        if isinstance(c, str):
+            c = c.strip()
+            raw.append(c[:-7].strip() if c.lower().endswith(" market") else c)
+    out = []
+    for p in raw:
+        p = p.strip()
+        words = re.findall(r"[A-Za-z0-9]+", p)
+        if not words:
+            continue
+        if len(words) == 1 and (len(words[0]) < 4 or sitemaps._stem(words[0].lower()) in sitemaps.GENERIC):
+            continue
+        out.append(p)
+    return list(dict.fromkeys(out))
+
+
 def _step3_topics(run: RunState) -> dict:
     if not run.topic_state.get("picked"):
         raise HTTPException(400, "run the evidence step first")
@@ -1538,7 +1560,8 @@ def _step3_topics(run: RunState) -> dict:
         items = topic_evidence.select(all_topics, run.topic_state["hits"], run.report.name, run.logger,
                                       scope=run.topic_state["result"].get("scope"),
                                       anchors=topic_passages.anchor_terms(run.report.name, run.topic_state["result"].get("scope"),
-                                                                          run.fact_sheet))
+                                                                          run.fact_sheet,
+                                                                          extra=_orient_vocabulary(run)))
         have = {i["topic"] for i in items}
         prefix = "No facts that answer the topic were found for "
         run.warnings = [w for w in run.warnings if not w.startswith(prefix)]
@@ -2029,6 +2052,69 @@ def topics_cmi(req: TopicsCmiRequest) -> dict:
     _reset_topic_downstream(run)
     run.logger.info(f"TOPICS: proceeding {'with the CMI report ' + market if kind == 'cmi' else 'without a CMI report for ' + market}")
     return {"cmi_decision": kind, "market": market, "report": _report_dict(run.report), "report_mode": run.report_mode}
+
+
+class MarketCheckRequest(BaseModel):
+    run_token: str | None = None
+    market: str = ""
+
+
+@app.on_event("startup")
+def _build_market_vectors() -> None:
+    """Build or load the market-name vectors in the background so typed-name suggestions work by meaning."""
+    if config.MARKET_CHECK:
+        import market_check
+        market_check.start_vectors_build(log)
+
+
+@app.post("/market/check")
+def market_check_endpoint(req: MarketCheckRequest) -> dict:
+    """Is this market name one research firms really publish? Fast (cached sitemap index); never raises."""
+    market = " ".join(str(req.market or "").split()).strip(" .")
+    if market and not re.search(r"\bmarkets?$", market, re.I):
+        market += " Market"
+    out: dict = {"market": market, "firms": 0, "real": None, "suggestions": []}
+    if not market:
+        return out
+    try:
+        import market_check
+        if not market_check._get_index(log):
+            return out
+        res = market_check.check_name(market, log)
+        firms = len(set(res.get("firms") or []) | set(res.get("near_firms") or []))
+        out["firms"], out["real"] = firms, firms >= 2
+        if out["real"]:
+            return out
+        core = re.sub(r"\bmarkets?$", "", market, flags=re.I).strip()
+        meaning = market_check.meaning_names(core, limit=6)
+        if meaning is not None:
+            out["suggestions"] = [{"name": r["name"], "firms": r["firms"]} for r in meaning
+                                  if r["name"].lower() != market.lower()][:5]
+            return out
+        from topic_gap import sitemaps
+        quals = (r"u\.s\.a?\.?|united states(?: of america)?|north america|latin america|middle east|asia[ -]pacific|"
+                 r"apac|emea|global|worldwide|international|europe|asia|us|usa|uk|india|china|japan|canada")
+        bare = re.sub(rf"(?<![a-z0-9])(?:{quals})(?![a-z0-9])", " ", core, flags=re.I)
+        content = {t for t in re.findall(r"[a-z0-9]+", bare.lower()) if not t.isdigit()}
+        full = {t for t in re.findall(r"[a-z0-9]+", core.lower()) if not t.isdigit()}
+        generic_words = {"software", "services", "service", "solutions", "solution", "market", "online", "platform",
+                         "platforms", "systems", "system", "tools", "tool"}
+        words = {t for t in content if sitemaps._stem(t) not in sitemaps.GENERIC and t not in generic_words} or full
+        run = _RUNS.get(req.run_token) if req.run_token else None
+        orient = (run.orient if run is not None else None) or {}
+        extra = " ".join(str(orient.get(k) or "") for k in ("topic_summary", "client_offer")).strip()
+        query = f"{core} {extra}".strip()
+        rel = market_check.related_names(words, min_firms=2, limit=10, query=query, logger=log)
+        log.info(f"[market-check] {market!r} words={sorted(words)} scores={[(r['name'], r.get('score')) for r in rel]}")
+        own = market.lower()
+        if any(r.get("score") for r in rel):
+            rel = [r for r in rel if r.get("score", 0) >= 0.6]
+        out["suggestions"] = [{"name": r["name"], "firms": r["firms"]} for r in rel
+                              if r["name"].lower() != own][:5]
+    except Exception as e:  # noqa: BLE001 - advisory only
+        log.warning(f"[market-check] endpoint failed for {market!r}: {e}")
+        out.update({"firms": 0, "real": None, "suggestions": []})
+    return out
 
 
 @app.post("/topics/choice")

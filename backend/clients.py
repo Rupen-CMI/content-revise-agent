@@ -203,6 +203,11 @@ def brief_notes(client: Client) -> list[str]:
 _NO_MARKET = 'not chosen yet. Set "market_fit" to "unknown" and "bridge" to "".'
 
 
+_NOTE_UNREADABLE = ("{host} could not be read, so the opening is written from the client's paragraph alone. "
+                    "Check what the client really offers before the draft goes out.")
+_NOTE_UNRESOLVED = "What {host} offers could not be worked out; the opening rests on the client's paragraph alone."
+
+
 def run_briefs(clients: list[Client], market_name: str, logger: logging.Logger) -> list[Client]:
     """CALL: what each client's own pages say it offers, set against its linked words and the post's market: the pages are read in
     parallel, then ONE call briefs every client whose page could be read, one entry per client, each validated on its own
@@ -210,6 +215,8 @@ def run_briefs(clients: list[Client], market_name: str, logger: logging.Logger) 
     out gives that client no brief and a note for the editor (the writer then has the paragraph alone)."""
     if not clients:
         return clients
+    for c in clients:       # this runs in Step 1 and Step 2: drop the notes an earlier pass added
+        c.notes = [n for n in c.notes if n not in (_NOTE_UNREADABLE.format(host=c.host), _NOTE_UNRESOLVED.format(host=c.host))]
     section(logger, "CALL: CLIENT BRIEFS")
     pages: dict[str, str] = {}
     with ThreadPoolExecutor(max_workers=min(4, len(clients)), thread_name_prefix="client-brief") as pool:
@@ -226,9 +233,7 @@ def run_briefs(clients: list[Client], market_name: str, logger: logging.Logger) 
         if pages[c.id]:
             readable.append(c)
             continue
-        c.notes.append(
-            f"{c.host} could not be read, so the opening is written from the client's paragraph alone. "
-            "Check what the client really offers before the draft goes out.")
+        c.notes.append(_NOTE_UNREADABLE.format(host=c.host))
         logger.info(f"[client] {c.id} {c.host}: no readable page")
     if not readable:
         return clients
@@ -239,7 +244,7 @@ def run_briefs(clients: list[Client], market_name: str, logger: logging.Logger) 
         for c in readable)
 
     def unresolved(c: Client) -> None:
-        c.notes.append(f"What {c.host} offers could not be worked out; the opening rests on the client's paragraph alone.")
+        c.notes.append(_NOTE_UNRESOLVED.format(host=c.host))
 
     try:
         raw = llm.chat_json(

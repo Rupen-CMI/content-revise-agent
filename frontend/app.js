@@ -2159,11 +2159,44 @@ function updateNoBtnLabel() {
   noBtn.disabled = run.stage === "topics_pending" || !shown;
 }
 
+let _marketCheckTimer = null;
+let _marketCheckSeq = 0;
+let _marketCheckLast = null;
+
+async function checkMarketName() {
+  const el = document.getElementById("topics-market-check");
+  const run = state.run;
+  const name = run ? (run.marketInput || "").trim() : "";
+  const seq = ++_marketCheckSeq;
+  if (!run || !run.token || !name) { _marketCheckLast = null; el.hidden = true; el.textContent = ""; return; }
+  let d = null;
+  try { d = await apiPost("/market/check", { run_token: run.token, market: name }); } catch (e) { d = null; }
+  if (seq !== _marketCheckSeq) return;   // a newer request owns the hint
+  _marketCheckLast = name;
+  if (!d || d.real === null || d.real === undefined) { el.hidden = true; el.textContent = ""; return; }
+  el.hidden = false;
+  if (d.real) { el.textContent = `✓ ${d.firms} research firms publish this market.`; return; }
+  const sugg = d.suggestions || [];
+  el.innerHTML = `⚠ No research firm publishes a report under this name, so the agent may find no topics for it.${sugg.length ? " Real markets close to it:" : ""}`
+    + (sugg.length ? "<div>" + sugg.map((s, i) => `<button type="button" class="market-check-chip" data-i="${i}">${escapeHtml(s.name)} (${s.firms})</button>`).join("") + "</div>" : "");
+  el.querySelectorAll(".market-check-chip").forEach((b) => b.addEventListener("click", () => {
+    const pick = sugg[Number(b.dataset.i)];
+    if (!pick || !state.run) return;
+    state.run.marketInput = pick.name;
+    document.getElementById("topics-market-input").value = pick.name;
+    saveRunPointer();
+    updateNoBtnLabel();
+    checkMarketName();
+  }));
+}
+
 document.getElementById("topics-market-input").addEventListener("input", (e) => {
   if (!state.run) return;
   state.run.marketInput = e.target.value;
   saveRunPointer();
   updateNoBtnLabel();
+  clearTimeout(_marketCheckTimer);
+  _marketCheckTimer = setTimeout(checkMarketName, 600);
 });
 document.getElementById("topics-market-input").addEventListener("keydown", (e) => {
   if (e.key !== "Enter") return;
@@ -2210,6 +2243,7 @@ function renderTopicsPanel() {
     if (document.activeElement !== marketInput) marketInput.value = run.marketInput;
     marketInput.disabled = busy;
     updateNoBtnLabel();
+    if (!busy && (run.marketInput || "").trim() !== _marketCheckLast) { clearTimeout(_marketCheckTimer); checkMarketName(); }
   } else {
     marketInput.value = "";
     marketInput.disabled = true;
@@ -2225,7 +2259,7 @@ function renderTopicsPanel() {
     const chosen = (T.pick || []).map((id) => byId.get(id)).filter(Boolean);
     chosenEl.innerHTML = chosen.length
       ? chosen.map((t) => `<div class="topic-card"><div class="topic-head"><div class="topic-head-text"><div class="topic-title">${escapeHtml(t.topic)}</div>${t.analyst_question ? `<p class="topic-question">${escapeHtml(t.analyst_question)}</p>` : ""}</div></div></div>`).join("")
-      : `<p class="market-empty">The agent found no topics for this market.</p>`;
+      : `<p class="market-empty">The agent found no market-research topics for this market: the searches people make about it are personal (finding a provider, filing a claim) or about something else. Try a broader or better-known market name.</p>`;
   } else {
     chosenEl.innerHTML = "";
   }
