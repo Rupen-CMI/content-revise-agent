@@ -1,5 +1,5 @@
 """Mine the most-searched topics for a market (Google, Bing and DuckDuckGo autocomplete), label, group and screen them."""
-import json, re, time, string, logging, threading
+import json, re, time, string, logging, threading, hashlib, os
 from datetime import date
 import httpx
 from pathlib import Path
@@ -396,13 +396,44 @@ def _market_block(market, scope):
     return out
 
 
+MEMO_VERSION = 1
+
+
+def _memo_key(*parts) -> str:
+    """Short hash of everything a saved model answer depends on."""
+    raw = json.dumps([MEMO_VERSION, *parts], sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def _memo_dir(market) -> Path:
+    return CACHE / slugify(pipeline._market_core(market)) / "memo"
+
+
+def _memo_read(market, name) -> dict | None:
+    """A saved model answer, or None when missing or unreadable."""
+    try:
+        data = json.loads((_memo_dir(market) / f"{name}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _memo_write(market, name, data):
+    d = _memo_dir(market)
+    d.mkdir(parents=True, exist_ok=True)
+    path = d / f"{name}.json"
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def _label_call(market, context, items, logger, scope=None):
     """items: [(id, dict)]. Returns {id: (kind, angle, intel)} for valid entries only."""
     user = (f"{_market_block(market, scope)}\n\nThe blog this is for:\n{context}\n\n"
             "Phrases (#id | rung | phrase):\n" +
             "\n".join(f"#{i} | {d.get('rung', 1)} | {d['phrase']}" for i, d in items))
     data = llm.chat_json(LABEL_SYSTEM, user, call_name="topic_gap_label",
-                         logger=logger, temperature=0.1,
+                         logger=logger, temperature=0,
                          reasoning_effort=config.TOPIC_REASONING_EFFORT,
                          max_tokens=32000 if config.TOPIC_REASONING_EFFORT else 4000,
                          timeout_s=config.TOPIC_LLM_TIMEOUT_S if config.TOPIC_REASONING_EFFORT else None)
@@ -460,7 +491,16 @@ def label_phrases(market, phrases, context, logger, scope=None):
             kept.append(d)
     log.info(f"Rule junk: {sum(junk_counts.values())} ({junk_counts})")
     fresh = kept
+    sig = _memo_key(market, context, sorted((scope or {}).get("parts") or []), LABEL_SYSTEM, RELEVANCE_SYSTEM)
+    memo = _memo_read(market, f"labels_{sig}") or {}
     numbered = list(enumerate(fresh, 1))
+    todo = []
+    for i, d in numbered:
+        if d["phrase"] in memo:
+            d["kind"], d["angle"], d["intel"] = memo[d["phrase"]]
+        else:
+            todo.append((i, d))
+    log.info(f"Phrases reused from saved labels: {len(numbered) - len(todo)}")
 
     def _relevance_batch(batch):
         try:
@@ -469,14 +509,14 @@ def label_phrases(market, phrases, context, logger, scope=None):
             logger.warning(f"[relevance] batch failed, treating as nothing off: {e}")
             return set()
 
-    rel_batches = [numbered[s:s + RELEVANCE_BATCH] for s in range(0, len(numbered), RELEVANCE_BATCH)]
+    rel_batches = [todo[s:s + RELEVANCE_BATCH] for s in range(0, len(todo), RELEVANCE_BATCH)]
     off = set()
     if rel_batches:
         with ThreadPoolExecutor(LLM_WORKERS) as ex:
             for res in ex.map(_relevance_batch, rel_batches):
                 off |= res
     rest = []
-    for i, d in numbered:
+    for i, d in todo:
         if i in off:
             d["kind"], d["angle"], d["intel"] = "off_market", "", ""
         else:
@@ -513,6 +553,10 @@ def label_phrases(market, phrases, context, logger, scope=None):
         if len(failed_batches) == len(label_batches):
             raise llm.LLMError("The model server could not be reached while sorting the search phrases; "
                                "try the step again.")
+    saved = {d["phrase"]: [d["kind"], d["angle"], d["intel"]] for _, d in todo
+             if d["kind"] in ("off_market", "report_standard", "research", "no_value", "noise")}
+    if saved:
+        _memo_write(market, f"labels_{sig}", {**memo, **saved})
     counts = {"stale": stale_n}
     for _, d in numbered:
         counts[d["kind"]] = counts.get(d["kind"], 0) + 1
@@ -528,11 +572,16 @@ def group_research(market, research_phrases, context, logger, scope=None):
             "\n".join(f"#{i} | {d['score']:.2f} | {d.get('rung', 1)} | {d['angle']} | "
                       f"{d.get('intel', '')} | {d['phrase']}"
                       for i, d in enumerate(top, 1)))
-    data = llm.chat_json(GROUP_SYSTEM, user, call_name="topic_gap_group",
-                         logger=logger, temperature=0,
-                         reasoning_effort=config.TOPIC_REASONING_EFFORT,
-                         max_tokens=32000 if config.TOPIC_REASONING_EFFORT else 8000,
-                         timeout_s=config.TOPIC_LLM_TIMEOUT_S if config.TOPIC_REASONING_EFFORT else None)
+    key = _memo_key(user, GROUP_SYSTEM)
+    data = _memo_read(market, f"group_{key}")
+    if data is None:
+        data = llm.chat_json(GROUP_SYSTEM, user, call_name="topic_gap_group",
+                             logger=logger, temperature=0,
+                             reasoning_effort=config.TOPIC_REASONING_EFFORT,
+                             max_tokens=32000 if config.TOPIC_REASONING_EFFORT else 8000,
+                             timeout_s=config.TOPIC_LLM_TIMEOUT_S if config.TOPIC_REASONING_EFFORT else None)
+        if isinstance(data.get("topics"), list) and data["topics"]:
+            _memo_write(market, f"group_{key}", data)
     placed = set()
     raw_topics = []
     for t in data.get("topics", []) or []:
@@ -631,11 +680,19 @@ def screen_topics(market, context, topics, logger, scope=None):
     """Screen grouped topics. Returns (kept, screened_out); sets t['screen'] on every topic."""
     pool = [t for t in topics if t.get("topic") != "Ungrouped research phrases"]
     items = list(enumerate(pool, 1))
-    got = _screen_call(market, context, items, logger, scope) if items else {}
-    missing = [(n, t) for n, t in items if n not in got]
-    if missing:
-        logger.info(f"[screen] re-sending {len(missing)} missing/invalid topics")
-        got.update(_screen_call(market, context, missing, logger, scope))
+    key = _memo_key(market, context, sorted((scope or {}).get("parts") or []), SCREEN_SYSTEM,
+                    [[t["topic"], t["analyst_question"], t["intel"], t["phrases"][:5]] for _, t in items])
+    saved = _memo_read(market, f"screen_{key}")
+    if saved is not None:
+        got = {int(k): tuple(v) for k, v in saved.items()}
+    else:
+        got = _screen_call(market, context, items, logger, scope) if items else {}
+        missing = [(n, t) for n, t in items if n not in got]
+        if missing:
+            logger.info(f"[screen] re-sending {len(missing)} missing/invalid topics")
+            got.update(_screen_call(market, context, missing, logger, scope))
+        if items and all(n in got for n, _ in items):
+            _memo_write(market, f"screen_{key}", {str(n): [v, note] for n, (v, note) in got.items()})
     for n, t in items:
         v, note = got.get(n, ("keep", "not screened"))
         t["screen"] = {"verdict": v, "note": note}
