@@ -16,6 +16,8 @@ import time
 
 import httpx
 
+import google_pacer
+
 _null_logger = logging.getLogger("revamp.null")
 _null_logger.addHandler(logging.NullHandler())
 _null_logger.propagate = False
@@ -209,7 +211,13 @@ def rank_questions(raw_questions: list[str], core: str, subheading_limit: int = 
 
 def _suggest(url: str, params: dict, logger: logging.Logger, label: str) -> list[str]:
     try:
-        r = _CLIENT.get(url, params=params, timeout=_REQUEST_TIMEOUT_S)
+        if "suggestqueries.google.com" in url:
+            with google_pacer.slot():
+                r = _CLIENT.get(url, params=params, timeout=_REQUEST_TIMEOUT_S)
+            if google_pacer.is_refusal(r.status_code):
+                google_pacer.refused()
+        else:
+            r = _CLIENT.get(url, params=params, timeout=_REQUEST_TIMEOUT_S)
         r.raise_for_status()
         data = r.json()
         return [str(s) for s in (data[1] if isinstance(data, list) and len(data) > 1 else [])]

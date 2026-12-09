@@ -6,7 +6,7 @@ from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote
 
-import config, llm, pipeline, reports
+import config, llm, pipeline, reports, google_pacer
 from topic_gap import query_rules
 from keyword_research import _names_market, _HEADERS
 
@@ -20,13 +20,10 @@ _GOOGLE = "https://suggestqueries.google.com/complete/search?client=chrome&hl=en
 ENGINES = {
     "google-us": _GOOGLE.replace("{gl}", "us"),
     "google-gb": _GOOGLE.replace("{gl}", "gb"),
-    "google-in": _GOOGLE.replace("{gl}", "in"),
-    "google-au": _GOOGLE.replace("{gl}", "au"),
-    "google-ca": _GOOGLE.replace("{gl}", "ca"),
     "bing": "https://api.bing.com/qsonhs.aspx?type=cb&q={q}",
     "ddg": "https://duckduckgo.com/ac/?type=list&q={q}",
 }
-NO_ALPHA = {"google-gb", "google-in", "google-au", "google-ca"}
+NO_ALPHA = {"google-gb"}
 MAX_STRIKES = 5
 TOPIC_LIMIT = 40
 QUERY_LIMIT = 1000   # at most this many searched phrases per market, the most-searched first (score order)
@@ -167,8 +164,18 @@ def build_compare_seeds(core, synonyms, parents, alternatives):
 def fetch(engine, seed, logger):
     """Phrases list (maybe empty) if the engine answered, None if it failed."""
     url = ENGINES[engine].format(q=quote(seed))
+    is_google = engine.startswith("google-")
     try:
-        r = _CLIENT.get(url, timeout=6)
+        if is_google:
+            for attempt in (1, 2):
+                with google_pacer.slot():
+                    r = _CLIENT.get(url, timeout=6)
+                if google_pacer.is_refusal(r.status_code):
+                    google_pacer.refused()
+                    continue
+                break
+        else:
+            r = _CLIENT.get(url, timeout=6)
         if r.status_code == 204 or not r.content.strip():
             return []
         if r.status_code != 200:
@@ -182,7 +189,8 @@ def fetch(engine, seed, logger):
         logger.info(f"[suggest] {engine} failed: {e}")
         return None
     finally:
-        time.sleep(0.1)
+        if not is_google:
+            time.sleep(0.1)
 
 
 def finalize(phrases):
@@ -193,10 +201,12 @@ def finalize(phrases):
     return phrases
 
 
-def plan_terms(market, context, logger, segments_text=None, want_related=False):
+def plan_terms(market, context, logger, segments_text=None, want_related=False, ask_segments=False):
     """{"synonyms", "parents", "alternatives", "segments", "related"}: other names, broader categories,
-    substitutes, product types from the report's segments and closely related markets (the last two only when asked)."""
-    keys = ["synonyms", "parents", "alternatives"] + (["segments"] if segments_text else []) \
+    substitutes, product types from the report's segments (or, with ask_segments and no report, the model's own
+    split of the market) and closely related markets (the last two only when asked)."""
+    ask_segments = bool(segments_text) or ask_segments
+    keys = ["synonyms", "parents", "alternatives"] + (["segments"] if ask_segments else []) \
         + (["related"] if want_related else [])
     system = ("You name search terms for a market. Return JSON only: {"
               + ", ".join(f"\"{k}\": [...]" for k in keys) + "}.")
@@ -214,6 +224,11 @@ def plan_terms(market, context, logger, segments_text=None, want_related=False):
         ask.append("- segments: up to 5 product or service types from the segment list, each written the way "
                    "people type it into a search engine (2-4 words, naming the product or service itself); skip "
                    "end-user industries, deployment modes, regions, pricing models, company sizes and group headings.")
+    elif ask_segments:
+        ask.append("- segments: up to 5 sub-segments of this market, the way a market research firm would split "
+                   "it, by service or product type or by buyer or end use, each written the way people type it "
+                   "into a search engine (2-4 words, naming the product or service itself); skip regions, "
+                   "pricing models, company sizes and group headings.")
     if want_related:
         ask.append("- related: up to 4 closely related markets: markets that serve the same buyers for the same "
                    "job, or whose product is a direct part of, input to or companion of this market's product; "
@@ -297,6 +312,7 @@ def _harvest_groups(groups, logger):
             if not (kind == "alpha" and eng in NO_ALPHA)]
     strikes = {e: 0 for e in ENGINES}
     lock = threading.Lock()
+    start = google_pacer.refusal_count()
 
     def work(job):
         seed, w, eng, via, rung, accept = job
@@ -307,28 +323,40 @@ def _harvest_groups(groups, logger):
         if res is None:
             with lock:
                 strikes[eng] += 1
+                if (eng.startswith("google-") and google_pacer.refusal_count() - start >= 2
+                        and any(strikes[e] < MAX_STRIKES for e in ENGINES if e.startswith("google-"))):
+                    for e in ENGINES:
+                        if e.startswith("google-"):
+                            strikes[e] = MAX_STRIKES
+                    log.info("Google is refusing lookups; skipping the rest of the Google lookups for this search.")
         return job, res
 
     found = {}
     counts = {e: [0, 0] for e in ENGINES}
-    with ThreadPoolExecutor(4) as ex:
-        for (seed, w, eng, via, rung, accept), phrases in ex.map(work, jobs):
-            counts[eng][1] += 1
-            if phrases is None:
+    results = {}
+    with ThreadPoolExecutor(4) as gex, ThreadPoolExecutor(4) as oex:
+        futs = [(i, (gex if job[2].startswith("google-") else oex).submit(work, job))
+                for i, job in enumerate(jobs)]
+        for i, f in futs:
+            results[i] = f.result()
+    for i in range(len(jobs)):
+        (seed, w, eng, via, rung, accept), phrases = results[i]
+        counts[eng][1] += 1
+        if phrases is None:
+            continue
+        counts[eng][0] += 1
+        for rank, raw in enumerate(phrases):
+            p = " ".join(raw.lower().split())
+            if p == seed.strip() or not accept(p):
                 continue
-            counts[eng][0] += 1
-            for rank, raw in enumerate(phrases):
-                p = " ".join(raw.lower().split())
-                if p == seed.strip() or not accept(p):
-                    continue
-                d = found.setdefault(p, {"phrase": p, "score": 0.0, "engines": [],
-                                         "seeds": [], "via": via, "rung": rung, "best": {}})
-                d["rung"] = min(d["rung"], rung)
-                v = w / (rank + 1)
-                if v > d["best"].get(eng, 0.0):
-                    d["best"][eng] = v
-                if seed not in d["seeds"]:
-                    d["seeds"].append(seed)
+            d = found.setdefault(p, {"phrase": p, "score": 0.0, "engines": [],
+                                     "seeds": [], "via": via, "rung": rung, "best": {}})
+            d["rung"] = min(d["rung"], rung)
+            v = w / (rank + 1)
+            if v > d["best"].get(eng, 0.0):
+                d["best"][eng] = v
+            if seed not in d["seeds"]:
+                d["seeds"].append(seed)
     out = []
     for d in found.values():
         best = d.pop("best")
@@ -462,6 +490,8 @@ def label_phrases(market, phrases, context, logger, scope=None):
         else:
             llm_items.append((i, d))
 
+    failed_batches = []
+
     def _label_batch(batch):
         try:
             got = _label_call(market, context, batch, logger, scope)
@@ -472,6 +502,7 @@ def label_phrases(market, phrases, context, logger, scope=None):
         except llm.LLMError as e:
             logger.warning(f"[label] batch failed, marking unlabeled: {e}")
             got = {}
+            failed_batches.append(1)
         for i, d in batch:
             d["kind"], d["angle"], d["intel"] = got.get(i, ("unlabeled", "", ""))
 
@@ -479,6 +510,9 @@ def label_phrases(market, phrases, context, logger, scope=None):
     if label_batches:
         with ThreadPoolExecutor(LLM_WORKERS) as ex:
             list(ex.map(_label_batch, label_batches))
+        if len(failed_batches) == len(label_batches):
+            raise llm.LLMError("The model server could not be reached while sorting the search phrases; "
+                               "try the step again.")
     counts = {"stale": stale_n}
     for _, d in numbered:
         counts[d["kind"]] = counts.get(d["kind"], 0) + 1
@@ -660,7 +694,10 @@ def mine(market: str, context: str, logger, refresh: bool = False, segments_text
                "parents": parents, "alternatives": alternatives,
                "segments": segments,
                "engine_counts": counts}
-        cache.write_text(json.dumps(raw, indent=2), encoding="utf-8")
+        if total and answered >= 0.9 * total:
+            cache.write_text(json.dumps(raw, indent=2), encoding="utf-8")
+        else:
+            logger.info(f"Search was incomplete ({answered}/{total} lookups answered); not saving it, so the next run searches again.")
     phrases = finalize(phrases)
     if len(phrases) > QUERY_LIMIT:
         logger.info(f"Query limit: keeping the {QUERY_LIMIT} most-searched of {len(phrases)} phrases")
@@ -671,9 +708,23 @@ def mine(market: str, context: str, logger, refresh: bool = False, segments_text
     topics = group_research(market, research_ph, context, logger, scope=scope)
     topics, screened_out = screen_topics(market, context, topics, logger, scope=scope)
     segments_searched = False
-    if has_report and segments and len(topics) < config.TOPIC_MIN_KEPT:
-        logger.info(f"Only {len(topics)} topic(s) from the market's own names; "
-                    f"also searching its segments: {segments}")
+    if not has_report and len(topics) < config.TOPIC_MIN_KEPT and not segments:
+        segments = list(raw.get("llm_segments") or [])
+        if not segments and "llm_segments" not in raw and not frozen:
+            plan = plan_terms(market, context, logger, ask_segments=True)
+            segments, _ = validate_terms(plan["segments"], logger, label="Segments")
+            raw["llm_segments"] = segments
+            if cache.exists():
+                fresh = json.loads(cache.read_text(encoding="utf-8"))
+                fresh["llm_segments"] = list(segments)
+                cache.write_text(json.dumps(fresh, indent=2), encoding="utf-8")
+        if segments:
+            logger.info(f"[mining] no CMI report and only {len(topics)} topic(s); "
+                        f"also searching segments the model named: {segments}")
+    if segments and len(topics) < config.TOPIC_MIN_KEPT:
+        if has_report:
+            logger.info(f"Only {len(topics)} topic(s) from the market's own names; "
+                        f"also searching its segments: {segments}")
         seg_raw = raw.get("segment_phrases") if raw else None
         if seg_raw is None:
             seg_raw, _c, _a, _t = harvest_terms(segments, logger)

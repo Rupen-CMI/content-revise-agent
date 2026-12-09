@@ -22,6 +22,7 @@ from urllib.parse import quote
 
 import httpx
 
+import google_pacer
 import market_names
 from pipeline import _SECONDARY_KEYWORD_SUFFIXES, _market_core
 from pipeline_log import section
@@ -94,7 +95,13 @@ def _fetch(url: str, logger: logging.Logger, breaker: _Breaker | None = None) ->
         return []
     started = time.monotonic()
     try:
-        resp = _CLIENT.get(url, timeout=_TIMEOUT)
+        if "suggestqueries.google.com" in url:
+            with google_pacer.slot():
+                resp = _CLIENT.get(url, timeout=_TIMEOUT)
+            if google_pacer.is_refusal(resp.status_code):
+                google_pacer.refused()
+        else:
+            resp = _CLIENT.get(url, timeout=_TIMEOUT)
         resp.raise_for_status()
         data = resp.json()
         if breaker is not None and time.monotonic() - started > _SLOW_S:
