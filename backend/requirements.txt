@@ -12,4 +12,5 @@ python-docx              # .docx read/write
 ddgs                     # web search
 python-dotenv            # root .env (DB_URL, LLM_*)
 sentence-transformers    # semantic report matching (lazy import in reports.py)
+numpy                    # vectors: passage ranking (topic_gap/passages.py) and market-name meaning check (market_check.py)
 feedparser              # RSS/Atom parsing (feeds.py)
