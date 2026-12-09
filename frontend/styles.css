@@ -740,6 +740,11 @@ button.menu-toggle {
   padding: 44px 20px;
   font-size: 14px;
 }
+.upload-or { width: 100%; max-width: 560px; display: flex; align-items: center; gap: 12px; margin: 18px 0; color: var(--text-faint); font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.06em; }
+.upload-or::before, .upload-or::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
+.blog-url-row { width: 100%; max-width: 560px; display: flex; gap: 8px; margin-bottom: 8px; }
+.blog-url-row .text-input { flex: 1; min-width: 0; }
+.blog-url-row .btn { flex-shrink: 0; white-space: nowrap; }
 
 .panel-title { font-size: 23px; font-weight: 700; margin-bottom: 10px; }
 .panel-sub { color: var(--text-muted); font-size: 13.5px; line-height: 1.6; margin: 0 0 24px; }

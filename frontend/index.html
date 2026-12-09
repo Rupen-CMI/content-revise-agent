@@ -114,11 +114,16 @@
       <div class="upload-hero">
         <i data-lucide="file-up"></i>
         <h2 class="panel-title">Upload a blog to be revamped!</h2>
-        <p class="panel-sub">Drop a .docx file here or click to browse. The agent will find the sponsor paragraph and walk you through the revamp step by step.</p>
+        <p class="panel-sub">Drop a .docx file here, or paste the link of a blog already on CMI's site. The agent will find the client paragraph and walk you through the revamp step by step.</p>
         <label class="file-drop file-drop-hero" id="file-drop" for="file-input">
           <i data-lucide="upload-cloud"></i>
           <span id="file-drop-text">Click or drop a .docx file</span>
         </label>
+        <div class="upload-or"><span>or</span></div>
+        <form class="blog-url-row" id="blog-url-form">
+          <input type="text" class="text-input" id="blog-url-input" placeholder="Paste a CMI blog link (coherentmarketinsights.com/blog/...)" autocomplete="off" required>
+          <button class="btn btn-primary" id="blog-url-btn" type="submit"><i data-lucide="link"></i> <span id="blog-url-label">Fetch blog</span></button>
+        </form>
         <button class="link-btn" id="sop-link" type="button"><span>Already have a final draft? Check SOP compliance</span> <i data-lucide="arrow-right"></i></button>
       </div>
     </section>

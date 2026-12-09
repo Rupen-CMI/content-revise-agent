@@ -416,15 +416,46 @@ async function handleFile(file) {
   formData.append("file", file);
   try {
     const data = await apiPost("/upload", formData);
-    state.article = data.article; // { title, paragraphs }
-    renderSponsorCandidates();
-    renderArticlePanel();
-    document.getElementById("sponsor-section").hidden = false;
-    document.getElementById("run-controls").hidden = false;
-    setNav("article");
-    render();
+    showUploadedArticle(data);
   } catch (e) {
     showError("Could not read this file", e);
+  }
+}
+
+function showUploadedArticle(data) {
+  state.article = data.article; // { title, paragraphs }
+  renderSponsorCandidates();
+  renderArticlePanel();
+  document.getElementById("sponsor-section").hidden = false;
+  document.getElementById("run-controls").hidden = false;
+  setNav("article");
+  render();
+}
+
+const blogUrlForm = document.getElementById("blog-url-form");
+const blogUrlInput = document.getElementById("blog-url-input");
+const blogUrlBtn = document.getElementById("blog-url-btn");
+blogUrlForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const url = blogUrlInput.value.trim();
+  if (url) handleBlogUrl(url);
+});
+
+async function handleBlogUrl(url) {
+  blogUrlBtn.disabled = true;
+  document.getElementById("blog-url-label").textContent = "Fetching…";
+  try {
+    const data = await apiPost("/upload-url", { url });
+    resetForNewUpload();
+    state.filename = data.filename;
+    fileChipName.textContent = data.filename;
+    showUploadedArticle(data);
+    blogUrlInput.value = "";
+  } catch (e) {
+    showError("Could not fetch this blog", e);
+  } finally {
+    blogUrlBtn.disabled = false;
+    document.getElementById("blog-url-label").textContent = "Fetch blog";
   }
 }
 

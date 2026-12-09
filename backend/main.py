@@ -4,6 +4,7 @@ Serves the JSON API consumed by ``../frontend`` (also served statically from
 ``/`` when the frontend directory is present):
 
     POST /upload            multipart .docx  -> { filename, article }
+    POST /upload-url        { url } CMI blog link -> { filename, article }
     POST /step1   { filename, article, sponsor_index } -> { token, run_token, orient, candidates, own_market }
                   Step 1: identify the market. Orient (LLM) + CMI catalog match only — no web
                   search yet, since the human hasn't confirmed a market to search for.
@@ -68,6 +69,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 import spelling
+import blog_fetch
 import checks
 import canvas
 import clients as clients_mod
@@ -1093,6 +1095,21 @@ async def upload(file: UploadFile = File(...)) -> dict:
     except ValueError as e:
         raise HTTPException(400, str(e))
     return {"filename": Path(name).name, "article": _article_dict(article)}
+
+
+class BlogUrlRequest(BaseModel):
+    url: str
+
+
+@app.post("/upload-url")
+def upload_url(req: BlogUrlRequest) -> dict:
+    """Reads a blog already published on CMI's site, in the same shape /upload returns for a .docx, so the client links are found the same way."""
+    try:
+        article = blog_fetch.fetch_cmi_blog(req.url)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    name = re.sub(r'[\\/:*?"<>|]+', "", article.title).strip()[:120] or "cmi-blog"
+    return {"filename": f"{name}.docx", "article": _article_dict(article)}
 
 
 @app.post("/sop-check")
