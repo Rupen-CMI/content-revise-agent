@@ -204,27 +204,10 @@ def _dedupe(names) -> list[str]:
     return out
 
 
-def _pick_from_pool(orient: dict, pool: list[tuple[str, int]], logger: logging.Logger) -> dict:
-    numbered = "\n".join(f"{i}. {n} ({c} research firms)" for i, (n, c) in enumerate(pool, 1))
-    reply = llm.chat_json(prompts.MARKET_PICK_SYSTEM, prompts.MARKET_PICK_USER.format(
-        client_offer=orient.get("client_offer") or orient.get("topic_summary") or "",
-        rejected=orient.get("own_market") or "", pool=numbered,
-    ), call_name="market_pick", temperature=0.1, logger=logger)
-    return reply if isinstance(reply, dict) else {}
-
-
-def _apply(orient: dict, picked: str, returned: list, real: list, info: dict, own: str) -> None:
-    orient["own_market"] = picked
-    orient["candidate_markets"] = _dedupe([picked] + returned + real)[:_MAX_NAMES]
-    sm = orient.get("suggested_markets")
-    if isinstance(sm, dict):
-        sm["tier1"] = _dedupe([picked] + [t for t in (sm.get("tier1") or []) if isinstance(t, str)])[:3]
-    info["replaced"] = own
-
-
 def verify_orient(orient: dict, logger: logging.Logger) -> dict:
-    """Check the orient's market names against the rival firms' saved sitemaps and fix the own market when it is not a real, published market.
-    Never raises: on any failure the orient is returned unchanged."""
+    """Check the orient's market names against the rival firms' saved sitemaps. NEVER replaces the own market (the exact market of
+    what the client sells). When the own market is real, unpublished candidate names are dropped; when it is not, it is kept and the
+    closest published names are added as alternatives. Never raises: on any failure the orient is returned unchanged."""
     try:
         own = str(orient.get("own_market") or "").strip()
         cands = [c for c in (orient.get("candidate_markets") or []) if isinstance(c, str)]
@@ -271,21 +254,6 @@ def verify_orient(orient: dict, logger: logging.Logger) -> dict:
         if related is None:
             related = related_names(_orient_words(orient, names), min_firms=1, limit=_POOL_MAX, query=query, logger=logger)
             extra_pool = related
-        if real and query and related and related[0]["score"]:
-            try:
-                import reports
-                vecs = reports.embed([_QUERY_PREFIX + query] + list(real))
-                cscore = dict(zip(real, (vecs[1:] @ vecs[0]).tolist()))
-                best_pool = max(r["score"] for r in related)
-                best = max(real, key=lambda n: cscore[n])
-                if cscore[best] >= best_pool:
-                    logger.info(f"[market-check] real candidate {best!r} (meaning {cscore[best]:.3f}) is at least as close as the best pool name "
-                                f"({best_pool:.3f}); used without a re-pick")
-                    _apply(orient, best, [], real, info, own)
-                    return orient
-                logger.info(f"[market-check] best real candidate {best!r} ({cscore[best]:.3f}) is below the best pool name ({best_pool:.3f}); re-picking")
-            except Exception as e:  # noqa: BLE001
-                logger.warning(f"[market-check] candidate meaning check failed: {e}")
         for r in extra_pool:
             pool_map.setdefault(r["name"].lower(), (r["name"], r["firms"]))
         # real names first, then the related names in their meaning order
@@ -294,18 +262,13 @@ def verify_orient(orient: dict, logger: logging.Logger) -> dict:
         logger.info("[market-check] pool for the re-pick: " + "; ".join(f"{n} ({c})" for n, c in pool))
         pool_names = [n for n, _ in pool]
         if not pool_names:
-            logger.info("[market-check] own market not real and no real names found; keeping the orient as is")
+            logger.info("[market-check] own market not a published name and no published names found; kept as is")
             return orient
-        reply = _pick_from_pool(orient, pool, logger)
-        by_low = {n.lower(): n for n, _ in pool}
-        picked = by_low.get(str(reply.get("own_market") or "").strip().lower())
-        if not picked:
-            logger.info("[market-check] the pick returned no usable market; keeping the orient as is")
-            return orient
-        returned = [by_low[c.strip().lower()] for c in (reply.get("candidate_markets") or [])
-                    if isinstance(c, str) and c.strip().lower() in by_low]
-        _apply(orient, picked, returned, real, info, own)
-        logger.info(f"[market-check] own market {own!r} replaced by {picked!r}")
+        alts = [n for n in pool_names if n.lower() != own.lower()][:6]
+        orient["candidate_markets"] = _dedupe([own] + cands + alts)[:_MAX_NAMES]
+        info["kept_exact"] = True
+        info["published_alternatives"] = alts
+        logger.info(f"[market-check] own market {own!r} is not a name rival firms publish; kept as the exact market of the client's offer. Closest published names: {alts}")
         return orient
     except Exception as e:  # noqa: BLE001
         logger.warning(f"[market-check] verification failed, keeping the orient as is: {e}")
