@@ -2123,13 +2123,14 @@ function cmiSuggestions(run) {
 async function chooseCmi(useCmi) {
   const run = state.run;
   if (_runBusy() || !run) return;
-  if (useCmi && run.cmiPick == null) return;
+  const pastedUrl = (run.cmiUrl || "").trim();
+  if (useCmi && run.cmiPick == null && !pastedUrl) return;
   const prev = run.stage;
   run.stage = "topics_pending";
   render();
   try {
     const d = await apiPost("/topics/cmi", useCmi
-      ? { run_token: run.token, use_cmi: true, report_id: run.cmiPick, market: "" }
+      ? { run_token: run.token, use_cmi: true, report_id: pastedUrl ? null : run.cmiPick, report_url: pastedUrl, market: "" }
       : { run_token: run.token, use_cmi: false, report_id: null, market: (run.marketInput || "").trim() });
     run.cmiDecision = d.cmi_decision;
     run.report = d.report;
@@ -2198,6 +2199,12 @@ document.getElementById("topics-market-input").addEventListener("input", (e) => 
   clearTimeout(_marketCheckTimer);
   _marketCheckTimer = setTimeout(checkMarketName, 600);
 });
+document.getElementById("topics-cmi-url-input").addEventListener("input", (e) => {
+  if (!state.run) return;
+  state.run.cmiUrl = e.target.value;
+  saveRunPointer();
+  renderTopicsPanel();
+});
 document.getElementById("topics-market-input").addEventListener("keydown", (e) => {
   if (e.key !== "Enter") return;
   e.preventDefault();
@@ -2224,7 +2231,11 @@ function renderTopicsPanel() {
   const listEl = document.getElementById("topics-cmi-list");
   const currentEl = document.getElementById("topics-cmi-current");
   const marketInput = document.getElementById("topics-market-input");
+  const urlInput = document.getElementById("topics-cmi-url-input");
   if (run && run.token) {
+    if (run.cmiUrl === undefined) run.cmiUrl = "";
+    if (document.activeElement !== urlInput) urlInput.value = run.cmiUrl;
+    urlInput.disabled = busy;
     if (run.cmiPick === undefined) run.cmiPick = run.cmiMatch ? run.cmiMatch.news_id : null;
     const sugg = cmiSuggestions(run);
     listEl.innerHTML = sugg.length
@@ -2234,11 +2245,11 @@ function renderTopicsPanel() {
       input.addEventListener("change", () => { run.cmiPick = Number(input.value); saveRunPointer(); renderTopicsPanel(); });
     });
     const picked = sugg.find((s) => s.news_id === run.cmiPick);
-    currentEl.textContent = run.cmiDecision === "cmi" ? "Using the CMI report " + (picked ? picked.keyword : "") + "."
+    currentEl.textContent = run.cmiDecision === "cmi" ? "Using the CMI report " + (run.topicsMarket || (picked ? picked.keyword : "")) + "."
       : run.cmiDecision === "none" ? `Proceeding without a CMI report (market: ${run.topicsMarket || run.ownMarket || ""}).`
       : "";
-    yesBtn.hidden = !sugg.length;
-    yesBtn.disabled = busy || run.cmiPick == null;
+    yesBtn.hidden = !sugg.length && !(run.cmiUrl || "").trim();
+    yesBtn.disabled = busy || (run.cmiPick == null && !(run.cmiUrl || "").trim());
     if (run.marketInput === undefined) run.marketInput = run.ownMarket || "";
     if (document.activeElement !== marketInput) marketInput.value = run.marketInput;
     marketInput.disabled = busy;
@@ -2247,6 +2258,8 @@ function renderTopicsPanel() {
   } else {
     marketInput.value = "";
     marketInput.disabled = true;
+    urlInput.value = "";
+    urlInput.disabled = true;
     listEl.innerHTML = "";
     currentEl.textContent = "";
     yesBtn.hidden = true;

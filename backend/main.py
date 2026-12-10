@@ -2000,10 +2000,12 @@ def topics(req: TopicsRequest) -> dict:
 
 class TopicsCmiRequest(BaseModel):
     """POST /topics/cmi: proceed with one of the suggested CMI reports (`report_id`, else the exact match), or without a
-    CMI report (then `market` names the market to search; empty = the agent's own market name)."""
+    CMI report (then `market` names the market to search; empty = the agent's own market name). `report_url` is a pasted
+    CMI report link; it wins over `report_id`."""
     run_token: str | None = None
     use_cmi: bool
     report_id: int | None = None
+    report_url: str = ""   # a pasted CMI report link; it wins over report_id
     market: str = ""
 
 
@@ -2015,26 +2017,43 @@ def topics_cmi(req: TopicsCmiRequest) -> dict:
     confirmed and any earlier topics are dropped."""
     run = _get_run(req.run_token)
     if req.use_cmi:
-        if req.report_id is not None:
-            entry = next((c for c in run.candidates if c.news_id == req.report_id), None)
-            exact = _exact_cmi(run.orient)
-            if entry is None and exact is not None and exact.news_id == req.report_id:
-                entry = exact
-            if entry is None:
-                raise HTTPException(400, f"Report {req.report_id} is not one of the suggested CMI reports for this run.")
+        url = (req.report_url or "").strip()
+        if url:
+            if not (_WEB_LINK_RE.match(url) and config.is_cmi_url(url)):
+                raise HTTPException(400, "The CMI report link must be a page on coherentmarketinsights.com (starting with http:// or https://).")
+            entry = reports.match_report_url(url)
+            if entry is not None:
+                chosen, pages = [entry], []
+                run.logger.info(f"TOPICS: the pasted CMI link {url} is the catalog report {entry.news_id} {entry.keyword}")
+            else:
+                chosen, pages = [], [url]
+                run.logger.info(f"TOPICS: the pasted CMI link {url} is not a catalog report; it is read as a CMI page")
         else:
-            entry = _exact_cmi(run.orient)
-            if entry is None:
-                raise HTTPException(400, "Pick one of the suggested CMI reports, or proceed without a CMI report.")
+            if req.report_id is not None:
+                entry = next((c for c in run.candidates if c.news_id == req.report_id), None)
+                exact = _exact_cmi(run.orient)
+                if entry is None and exact is not None and exact.news_id == req.report_id:
+                    entry = exact
+                if entry is None:
+                    raise HTTPException(400, f"Report {req.report_id} is not one of the suggested CMI reports for this run.")
+            else:
+                entry = _exact_cmi(run.orient)
+                if entry is None:
+                    raise HTTPException(400, "Pick one of the suggested CMI reports, or proceed without a CMI report.")
+            chosen, pages = [entry], []
         timer = run.step2_timer = StageTimer(run.logger, "Reports")
         try:
-            built = _build_reports(run, [entry], [], timer=timer)
+            built = _build_reports(run, chosen, [], cmi_pages=pages, timer=timer)
         except ReportUnusable as e:
             raise HTTPException(422, str(e))
         except (PipelineError, LLMError, LiveFetchError) as e:
             raise _pipeline_failure(run.logger, "CMI report", e)
         timer.summary()
-        kind, market, run.picked_report_ids = "cmi", entry.keyword, [entry.news_id]
+        kind = "cmi"
+        if chosen:
+            market, run.picked_report_ids = chosen[0].keyword, [chosen[0].news_id]
+        else:
+            market, run.picked_report_ids = built["report"].name, []
     else:
         market = " ".join(str(req.market or "").split()).strip(" .") or external_reports.own_market(run.orient)
         if not market:
