@@ -191,7 +191,7 @@ def related_names(words: set, min_firms: int = _MIN_FIRMS, limit: int = 30, quer
 
 def _orient_words(orient: dict, names: list[str]) -> set:
     parts = list(names) + [k for k in orient.get("scope_keywords") or [] if isinstance(k, str)]
-    parts += [str(orient.get("topic_summary") or ""), str(orient.get("client_offer") or "")]
+    parts.append(str(orient.get("client_offer") or "") or str(orient.get("topic_summary") or ""))
     return {t for p in parts for t in re.findall(r"[a-z0-9]+", p.lower()) if len(t) > 2 and t not in _STOP}
 
 
@@ -207,7 +207,7 @@ def _dedupe(names) -> list[str]:
 def _pick_from_pool(orient: dict, pool: list[tuple[str, int]], logger: logging.Logger) -> dict:
     numbered = "\n".join(f"{i}. {n} ({c} research firms)" for i, (n, c) in enumerate(pool, 1))
     reply = llm.chat_json(prompts.MARKET_PICK_SYSTEM, prompts.MARKET_PICK_USER.format(
-        topic_summary=orient.get("topic_summary") or "", client_offer=orient.get("client_offer") or "",
+        client_offer=orient.get("client_offer") or orient.get("topic_summary") or "",
         rejected=orient.get("own_market") or "", pool=numbered,
     ), call_name="market_pick", temperature=0.1, logger=logger)
     return reply if isinstance(reply, dict) else {}
@@ -252,7 +252,7 @@ def verify_orient(orient: dict, logger: logging.Logger) -> dict:
                 orient["candidate_markets"] = [c for c in cands if c in real or c.lower() == own.lower()]
             return orient
         pool_map: dict[str, tuple[str, int]] = {n.lower(): (n, counts[n]) for n in real}
-        query = f'{orient.get("topic_summary") or ""} {orient.get("client_offer") or ""}'.strip()
+        query = str(orient.get("client_offer") or orient.get("topic_summary") or "").strip()
         related = None
         extra_pool: list[dict] = []
         if vectors_ready():

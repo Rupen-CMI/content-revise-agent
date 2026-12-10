@@ -540,11 +540,8 @@ def run_tier_catalog(
     try:
         result = llm.chat_json(
             prompts.TIER_CATALOG_SYSTEM, prompts.TIER_CATALOG_USER.format(
-                title=article.title,
-                topic_summary=str(orient.get("topic_summary") or "(not available)"),
-                bridge_angle=str(orient.get("bridge_angle") or "(not available)"),
-                client_offer=(orient.get("client_offer") if orient.get("client_field") == "same" and orient.get("client_offer")
-                              else "(none: the client is from another field)"),
+                own_market=own,
+                client_offer=(orient.get("client_offer") or orient.get("topic_summary") or "(not available)"),
                 candidates=numbered,
             ),
             call_name="tier_catalog", temperature=0.1, logger=logger,

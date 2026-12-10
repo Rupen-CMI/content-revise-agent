@@ -1425,7 +1425,9 @@ def _ensure_topics(run: RunState, refresh: bool = False, rival_mode: str | None 
         raise HTTPException(400, "Choose first: proceed with the CMI report or without it.")
     if refresh or not run.topic_state.get("result"):
         market = run.picked_markets[0] if run.picked_markets else run.report.name
-        context = run.article.title + "\n" + run.article.body[:1500]
+        offer = str((run.orient or {}).get("client_offer") or "").strip() if isinstance(run.orient, dict) else ""
+        context = (f"A blog post in the market of what the client sells: {offer}" if offer
+                   else run.article.title + "\n" + run.article.body[:1500])
         cmi_report = run.report if run.report_mode != "external" else None
         try:
             result = topic_engine.run_topics(market, context, cmi_report, run.logger, refresh=refresh, rival_mode=rival_mode)
@@ -2102,7 +2104,7 @@ def market_check_endpoint(req: MarketCheckRequest) -> dict:
         words = {t for t in content if sitemaps._stem(t) not in sitemaps.GENERIC and t not in generic_words} or full
         run = _RUNS.get(req.run_token) if req.run_token else None
         orient = (run.orient if run is not None else None) or {}
-        extra = " ".join(str(orient.get(k) or "") for k in ("topic_summary", "client_offer")).strip()
+        extra = str(orient.get("client_offer") or orient.get("topic_summary") or "").strip()
         query = f"{core} {extra}".strip()
         rel = market_check.related_names(words, min_firms=2, limit=10, query=query, logger=log)
         log.info(f"[market-check] {market!r} words={sorted(words)} scores={[(r['name'], r.get('score')) for r in rel]}")
