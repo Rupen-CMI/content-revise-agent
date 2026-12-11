@@ -13,8 +13,8 @@ import sentsplit
 MIN_WORDS = 6        # shorter pieces (headings, bylines, "subscribe" lines) are never scored
 LEX_KEEP = 300      # sentences per topic that go on to embedding, after the word filter
 MIN_SCORE = 0.50     # cosine floor (bge-small) for a passage's best sentence; it screens out junk only, article relevance is judged by the selection call
-WINDOW = 2           # sentences kept on each side of a top sentence, inside its paragraph
-MAX_WINDOW = 8       # a merged passage never grows past this many sentences
+WINDOW = 4        # sentences kept on each side of a top sentence, inside its paragraph
+MAX_WINDOW = 12      # a merged passage never grows past this many sentences
 MAX_PER_ARTICLE = 2
 MAX_PASSAGES = 10
 DUP_COS = 0.95       # a top sentence this close to an already used one is syndicated copy
