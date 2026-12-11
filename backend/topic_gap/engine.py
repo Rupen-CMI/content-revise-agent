@@ -45,6 +45,7 @@ def run_topics(market, context, cmi_report, logger, refresh=False, rival_mode=No
 
 # Only kept topics (fewer than 3 rivals cover them fully) that CMI does not cover at all. Low rival coverage always
 # comes before higher partial coverage; within each tier solid topics come first, then demand.
+# Last resort only: when fewer than TOPIC_WRITE_COUNT qualify, CMI-partial kept topics fill up; CMI "yes" topics never.
 def _candidates(topics) -> list[dict]:
     summ = lambda t: t.get("coverage_summary") or {}
     demand = lambda t: t.get("demand") or 0
@@ -54,7 +55,12 @@ def _candidates(topics) -> list[dict]:
     rest = [t for t in pool if t.get("coverage_level") != "low"]
     tier_b = sorted(rest, key=lambda t: (thin(t), -(len(summ(t).get("rivals_yes") or []) + len(summ(t).get("rivals_partial") or [])),
                                          -demand(t)))
-    return tier_a + tier_b
+    out = tier_a + tier_b
+    if len(out) < config.TOPIC_WRITE_COUNT:
+        partial = [t for t in topics if t.get("status") == "kept" and summ(t).get("cmi") == "partial"]
+        out += sorted(partial, key=lambda t: (len(summ(t).get("rivals_yes") or []) + len(summ(t).get("rivals_partial") or []),
+                                              thin(t), -demand(t)))
+    return out
 
 
 def default_pick(topics, n=None) -> list[str]:
