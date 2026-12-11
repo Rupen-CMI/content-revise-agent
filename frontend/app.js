@@ -2410,7 +2410,8 @@ function renderEvidencePanel() {
   // Market-first chain (restructure plan §3.11): the built fact sheet — with gaps highlighted and
   // the source of every figure — and the most-searched questions. The old chain never sends these
   // keys, so both blocks stay hidden on an old run.
-  const factSheet = state.run.factSheet;
+  // With no CMI report (the editor chose to go on without one) the sheet is an empty placeholder: there is nothing to show.
+  const factSheet = state.run.cmiDecision === "none" ? null : state.run.factSheet;
   document.getElementById("step2-factsheet-block").hidden = !factSheet;
   if (factSheet) renderFactSheet(document.getElementById("step2-factsheet"), factSheet, { kind: state.run.activeKind || "cmi", editable: false, report });
 
