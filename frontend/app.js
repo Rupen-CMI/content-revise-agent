@@ -1053,6 +1053,23 @@ async function runEvidence(kind) {
   render();
 }
 
+// Applies a /step3 or /topics/replace response to the run.
+function applyStep3Data(data) {
+  state.run.selection = data.selection;
+  state.run.questions = data.questions || {};
+  state.run.sectionCounts = data.sections || {};
+  state.run.sectionMinimums = data.minimums || {};
+  if (data.subsegments) state.run.subsegments = data.subsegments;
+  // the thin-section warnings (computed from the one SELECT) join the screen's warnings
+  if (data.hits) state.run.hits = data.hits;
+  state.run.warnings = (state.run.warnings || []).filter((w) => !w.startsWith("Thin evidence for")).concat(data.warnings || []);
+  if (data.demand) state.run.demand = data.demand;   // market-first: answerability is now marked
+  if (data.long_tail_keywords) state.run.longtails = data.long_tail_keywords;   // market-first: they arrive with the picked facts, not at the evidence search
+  state.run.droppedTopics = data.dropped_topics || [];
+  state.run.backupTopics = data.backup_topics || [];
+  state.run.backupPick = [];
+}
+
 // Step 2 (Evidence) -> Step 3 (Pick the Facts): select usable facts from the gathered evidence.
 document.getElementById("step2-confirm-btn").addEventListener("click", async () => {
   if (_runBusy()) return;
@@ -1062,19 +1079,33 @@ document.getElementById("step2-confirm-btn").addEventListener("click", async () 
   try {
     const data = await apiPost("/step3", { run_token: state.run.token });
     state.run.stage = "select_done";
-    state.run.selection = data.selection;
-    state.run.questions = data.questions || {};
-    state.run.sectionCounts = data.sections || {};
-    state.run.sectionMinimums = data.minimums || {};
-    if (data.subsegments) state.run.subsegments = data.subsegments;
-    // the thin-section warnings (computed from the one SELECT) join the screen's warnings
-    if (data.hits) state.run.hits = data.hits;
-    state.run.warnings = (state.run.warnings || []).filter((w) => !w.startsWith("Thin evidence for")).concat(data.warnings || []);
-    if (data.demand) state.run.demand = data.demand;   // market-first: answerability is now marked
-    if (data.long_tail_keywords) state.run.longtails = data.long_tail_keywords;   // market-first: they arrive with the picked facts, not at the evidence search
+    applyStep3Data(data);
   } catch (e) {
     showError("Step 3 (filter the evidence)", e);
     state.run.stage = "search_done";
+  }
+  saveRunPointer();
+  render();
+});
+
+// Backup topics: tick boxes only toggle the button (no re-render, so the ticks stay put).
+document.getElementById("step3-backup-list").addEventListener("change", () => {
+  state.run.backupPick = [...document.querySelectorAll("#step3-backup-list [data-backup-id]:checked")].map((el) => el.dataset.backupId);
+  document.getElementById("step3-backup-btn").disabled = state.run.backupPick.length === 0;
+});
+
+// Search the ticked backup topics in place of the topics that had no facts.
+document.getElementById("step3-backup-btn").addEventListener("click", async () => {
+  if (_runBusy()) return;
+  state.run.stage = "select_pending";
+  render();
+  try {
+    const data = await apiPost("/topics/replace", { run_token: state.run.token, topic_ids: state.run.backupPick });
+    applyStep3Data(data);
+    state.run.stage = "select_done";
+  } catch (e) {
+    showError("Backup topics", e);
+    state.run.stage = "select_done";
   }
   saveRunPointer();
   render();
@@ -2438,6 +2469,16 @@ function renderStep3Panel() {
   content.hidden = pending;
   if (pending) return;
 
+  const dropped = state.run.droppedTopics || [];
+  const backups = state.run.backupTopics || [];
+  const backupPick = state.run.backupPick || [];
+  document.getElementById("step3-backup-block").hidden = dropped.length === 0;
+  document.getElementById("step3-dropped-note").textContent = `No facts were found for ${dropped.map((t) => `"${t.topic}"`).join(", ")}, so ${dropped.length === 1 ? "it is" : "they are"} left out of the post. Tick a backup topic to search instead (CMI does not cover these, and fewer than 3 rival firms cover them fully).`;
+  document.getElementById("step3-backup-list").innerHTML = backups.length
+    ? backups.map((b) => `<label class="option-row"><input type="checkbox" data-backup-id="${escapeHtml(String(b.id))}" ${backupPick.includes(String(b.id)) || backupPick.includes(b.id) ? "checked" : ""}> ${escapeHtml(b.topic)} <span class="option-caption">rival firms: ${escapeHtml(String(b.rivals_full))} full, ${escapeHtml(String(b.rivals_partial))} partial</span></label>`).join("")
+    : `<p class="empty-note">No backup topics left for this market.</p>`;
+  document.getElementById("step3-backup-btn").disabled = backupPick.length === 0;
+
   const report = state.run.report;
   // With no CMI report the figures come from competitor reports (moved a few percent) and the article names none of them.
   const outside = !!state.run.reportMode && state.run.reportMode !== "cmi";
@@ -2475,6 +2516,7 @@ function renderStep3Panel() {
   };
   // Market-first chain: every fact sits in exactly one section; show them grouped, with the count and a "thin" badge below the minimum.
   const topicFacts = state.run.selection?.mode === "topics";
+  document.getElementById("step3-confirm-btn").disabled = topicFacts && facts.length === 0;
   const topicFactLi = (e) => `<li>${escapeHtml(e.text)} <span class="option-caption">source: ${e.url ? `<a href="${escapeHtml(e.url)}" target="_blank" rel="noopener">${escapeHtml(e.source || "web")}</a>` : escapeHtml(e.source || "web")}${e.date ? ` &middot; ${escapeHtml(e.date)}` : ""}</span>${e.passage ? `<details class="fact-passage"><summary>source paragraph${e.title ? ` — ${escapeHtml(e.title)}` : ""}</summary><p>${escapeHtml(e.passage)}</p></details>` : ""}</li>`;
   const sectionCounts = topicFacts ? {} : (state.run.sectionCounts || {});
   const grouped = topicFacts || Object.keys(sectionCounts).length > 0;

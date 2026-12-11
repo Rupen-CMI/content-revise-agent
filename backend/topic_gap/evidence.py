@@ -136,8 +136,8 @@ def _topics_with_players(topics: list[dict], fact_sheet: dict, core: str, growth
 
 
 def collect(topics: list[dict], fact_sheet: dict, core: str, logger: logging.Logger,
-            growth: dict | None = None, scope=None, market=None) -> dict[str, list]:
-    all_topics = _topics_with_players(topics, fact_sheet, core, growth)
+            growth: dict | None = None, scope=None, market=None, with_players: bool = True) -> dict[str, list]:
+    all_topics = _topics_with_players(topics, fact_sheet, core, growth) if with_players else list(topics)
     block = mining._market_block(market or core, scope)
 
     def run(topic: dict) -> tuple[str, list]:

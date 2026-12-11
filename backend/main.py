@@ -1505,6 +1505,7 @@ def _step2_topics(run: RunState) -> dict:
     except (PipelineError, LLMError, LiveFetchError) as e:
         raise _pipeline_failure(run.logger, "Evidence step", e)
     run.topic_state["picked"] = picked
+    run.topic_state["tried"] = [t["id"] for t in picked]
     run.topic_state["hits"] = hits_by
     run.topic_state["growth"] = growth
     run.topic_state.pop("items", None)
@@ -1552,6 +1553,24 @@ def _orient_vocabulary(run: RunState) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+def _backup_topics(run: RunState) -> list[dict]:
+    """Backup topics offered when a picked topic finds no facts: not tried yet, no CMI coverage, fewer than 3 rival
+    firms cover it fully; most rival coverage (full + partial) first."""
+    topics = run.topic_state["result"]["topics"]
+    tried = set(run.topic_state.get("tried") or [t["id"] for t in run.topic_state.get("picked") or []])
+    kept = []
+    for n, t in enumerate(topics):
+        cs = t.get("coverage_summary") or {}
+        yes = cs.get("rivals_yes") or []
+        if t["id"] not in tried and cs.get("cmi") in ("no", "unknown") and len(yes) < 3:
+            kept.append((-(len(yes) + len(cs.get("rivals_partial") or [])), n, t))
+    kept.sort(key=lambda k: (k[0], k[1]))
+    return [{"id": t["id"], "topic": t.get("topic"), "analyst_question": t.get("analyst_question"),
+             "rivals_full": len((t.get("coverage_summary") or {}).get("rivals_yes") or []),
+             "rivals_partial": len((t.get("coverage_summary") or {}).get("rivals_partial") or [])}
+            for _, _, t in kept[:5]]
+
+
 def _step3_topics(run: RunState) -> dict:
     if not run.topic_state.get("picked"):
         raise HTTPException(400, "run the evidence step first")
@@ -1570,8 +1589,19 @@ def _step3_topics(run: RunState) -> dict:
         for t in run.topic_state["picked"]:
             if t["id"] not in have:
                 run.warnings.append(f'{prefix}"{t.get("topic") or t["id"]}", so it was left out of the post.')
+        dropped = [{"id": t["id"], "topic": t.get("topic") or t["id"]}
+                   for t in run.topic_state["picked"] if t["id"] not in have]
+        run.topic_state["dropped"] = dropped
         if not any(t["id"] in have for t in run.topic_state["picked"]):
-            raise PipelineError("No facts that answer any picked topic were found. Pick other topics or run the evidence step again.")
+            run.topic_state["picked"] = []
+            run.topic_state["items"] = []
+            run.plan_inputs = None
+            run.longtails = []
+            run.selection = {"mode": "topics", "evidence": []}
+            run.evidence = ""
+            return {"chain_mode": "topics", "selection": run.selection, "evidence": run.evidence,
+                    "items_by_topic": {}, "long_tail_keywords": run.longtails, "warnings": run.warnings,
+                    "dropped_topics": dropped, "backup_topics": _backup_topics(run)}
         run.topic_state["picked"] = [t for t in run.topic_state["picked"] if t["id"] in have]
         run.plan_inputs = topic_evidence.build_inputs(
             run.report.name, run.fact_sheet, items, clients=run.clients if config.CLIENT_REWRITE else [],
@@ -1589,7 +1619,8 @@ def _step3_topics(run: RunState) -> dict:
     for i in items:
         counts[i["topic"]] = counts.get(i["topic"], 0) + 1
     return {"chain_mode": "topics", "selection": run.selection, "evidence": run.evidence,
-            "items_by_topic": counts, "long_tail_keywords": run.longtails, "warnings": run.warnings}
+            "items_by_topic": counts, "long_tail_keywords": run.longtails, "warnings": run.warnings,
+            "dropped_topics": dropped, "backup_topics": _backup_topics(run) if dropped else []}
 
 
 def _spelling_keep(inp):
@@ -1598,6 +1629,8 @@ def _spelling_keep(inp):
 
 
 def _step4_topics(run: RunState) -> dict:
+    if not run.topic_state.get("picked"):
+        raise HTTPException(400, "No picked topic has facts. Choose a backup topic in Step 3 first.")
     st = run.topic_state
     if not st.get("picked") or st.get("items") is None or run.plan_inputs is None:
         raise HTTPException(400, "Run the evidence and facts steps for the picked topics first.")
@@ -1990,6 +2023,11 @@ class TopicChoiceRequest(BaseModel):
     topic_ids: list[str]
 
 
+class TopicReplaceRequest(BaseModel):
+    run_token: str | None = None
+    topic_ids: list[str]
+
+
 @app.post("/topics")
 def topics(req: TopicsRequest) -> dict:
     run = _get_run(req.run_token)
@@ -2156,6 +2194,44 @@ def topics_choice(req: TopicChoiceRequest) -> dict:
     run.topic_state["confirmed"] = True
     _persist_run(req.run_token, run)
     return _topics_payload(run)
+
+
+@app.post("/topics/replace")
+@_reports_step("step3")
+def topics_replace(req: TopicReplaceRequest) -> dict:
+    """Search backup topics offered after a picked topic found no facts, then rerun Step 3 on the new picked list."""
+    run = _get_run(req.run_token)
+    if not run.topic_state.get("result") or run.topic_state.get("hits") is None:
+        raise HTTPException(400, "Run the evidence step first.")
+    ids = list(dict.fromkeys(req.topic_ids))
+    valid = {b["id"] for b in _backup_topics(run)}
+    if not 1 <= len(ids) <= 5 or any(i not in valid for i in ids):
+        raise HTTPException(400, "Pick 1 to 5 of the offered backup topics.")
+    result = run.topic_state["result"]
+    new = [t for t in result["topics"] if t["id"] in ids]
+    run.logger.info(f"BACKUP TOPICS: searching {ids}")
+    try:
+        hits = topic_evidence.collect(new, run.fact_sheet, result["core"], run.logger,
+                                      growth=run.topic_state.get("growth"), scope=result.get("scope"),
+                                      market=run.report.name, with_players=False)
+    except (PipelineError, LLMError, LiveFetchError) as e:
+        raise _pipeline_failure(run.logger, "Backup topic search", e)
+    run.topic_state["hits"].update(hits)
+    run.topic_state["tried"] = list(run.topic_state.get("tried") or []) + ids
+    picked = list(run.topic_state.get("picked") or []) + new
+    run.topic_state["picked"] = picked
+    run.topic_state["pick"] = [t["id"] for t in picked]
+    flat = list(run.hits or [])
+    seen = {h.url for h in flat}
+    for hs in hits.values():
+        for h in hs:
+            if h.url not in seen:
+                seen.add(h.url)
+                flat.append(h)
+    run.hits = flat
+    out = _step3_topics(run)
+    _persist_run(req.run_token, run)
+    return out
 
 
 @app.post("/evidence")
