@@ -107,7 +107,9 @@ TOPIC_RIVAL_CACHE_DAYS = int(os.getenv("TOPIC_RIVAL_CACHE_DAYS", "30"))
 TOPIC_SITEMAP_REFRESH_DAYS = int(os.getenv("TOPIC_SITEMAP_REFRESH_DAYS", "30"))
 # Saved rival sitemaps (report URL lists per rival host); kept outside .topic_cache so clearing caches does not lose them.
 SITEMAP_DIR = Path(os.getenv("CMI_SITEMAP_DIR") or (Path(__file__).parent / "data" / "sitemaps"))
-TOPIC_PICK_MAX = int(os.getenv("TOPIC_PICK_MAX", "4"))
+# Topics searched up front (spares cover topics that find no facts); the draft covers TOPIC_WRITE_COUNT of them.
+TOPIC_PICK_MAX = int(os.getenv("TOPIC_PICK_MAX", "6"))
+TOPIC_WRITE_COUNT = int(os.getenv("TOPIC_WRITE_COUNT", "4"))
 # A topic is "thin" (picked only when too few solid topics exist) when its demand is under TOPIC_MIN_DEMAND
 # or it rests on a single search phrase.
 TOPIC_MIN_DEMAND = float(os.getenv("TOPIC_MIN_DEMAND", "0.5"))

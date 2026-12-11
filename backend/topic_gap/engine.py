@@ -3,8 +3,6 @@ import config
 import reports
 from topic_gap import coverage, mining, rivals
 
-_LEVEL_RANK = {"low": 0, "medium": 0, "high": 1}
-
 
 def run_topics(market, context, cmi_report, logger, refresh=False, rival_mode=None) -> dict:
     segments_text = None
@@ -45,18 +43,18 @@ def run_topics(market, context, cmi_report, logger, refresh=False, rival_mode=No
     }
 
 
-# solid topics first (enough demand and more than one search phrase), then CMI not covering before CMI partly covering,
-# then not heavily covered by rivals before heavily covered, then kept before dropped_rivals, then demand
+# Only kept topics (fewer than 3 rivals cover them fully) that CMI does not cover at all. Low rival coverage always
+# comes before higher partial coverage; within each tier solid topics come first, then demand.
 def _candidates(topics) -> list[dict]:
-    cmi = lambda t: (t.get("coverage_summary") or {}).get("cmi")
+    summ = lambda t: t.get("coverage_summary") or {}
     demand = lambda t: t.get("demand") or 0
-    pool = [t for t in topics if t.get("status") in ("kept", "dropped_rivals") and cmi(t) != "yes"]
-    if not pool:
-        return []
+    pool = [t for t in topics if t.get("status") == "kept" and summ(t).get("cmi") in ("no", "unknown", None)]
     thin = lambda t: demand(t) < config.TOPIC_MIN_DEMAND or len(t.get("phrases") or []) < 2
-    key = lambda t: (thin(t), 0 if cmi(t) in ("no", "unknown", None) else 1,
-                     _LEVEL_RANK.get(t.get("coverage_level"), 2), 0 if t.get("status") == "kept" else 1, -demand(t))
-    return sorted(pool, key=key)
+    tier_a = sorted([t for t in pool if t.get("coverage_level") == "low"], key=lambda t: (thin(t), -demand(t)))
+    rest = [t for t in pool if t.get("coverage_level") != "low"]
+    tier_b = sorted(rest, key=lambda t: (thin(t), -(len(summ(t).get("rivals_yes") or []) + len(summ(t).get("rivals_partial") or [])),
+                                         -demand(t)))
+    return tier_a + tier_b
 
 
 def default_pick(topics, n=None) -> list[str]:

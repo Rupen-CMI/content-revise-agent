@@ -1600,13 +1600,24 @@ def _step3_topics(run: RunState, *, new_ids: set[str] | None = None) -> dict:
                 it["id"] = f"E{n}"
                 items.append(it)
         have = {i["topic"] for i in items}
+        with_facts = [t for t in run.topic_state["picked"] if t["id"] in have]
+        write = with_facts[:config.TOPIC_WRITE_COUNT]
+        spare = with_facts[config.TOPIC_WRITE_COUNT:]
+        if spare:
+            run.logger.info(f"[topics] {len(write)} topics with facts are written; spare topics not used: {[t['id'] for t in spare]}")
+            keep = {t["id"] for t in write} | {"kp", "why"}
+            items = [dict(i, id=f"E{n}") for n, i in enumerate((i for i in items if i["topic"] in keep), 1)]
+            have = {i["topic"] for i in items}
+        short = len(write) < config.TOPIC_WRITE_COUNT
         prefix = "No facts that answer the topic were found for "
         run.warnings = [w for w in run.warnings if not w.startswith(prefix)]
-        for t in run.topic_state["picked"]:
-            if t["id"] not in have:
-                run.warnings.append(f'{prefix}"{t.get("topic") or t["id"]}", so it was left out of the post.')
-        dropped = [{"id": t["id"], "topic": t.get("topic") or t["id"]}
-                   for t in run.topic_state["picked"] if t["id"] not in have]
+        dropped = []
+        if short:
+            for t in run.topic_state["picked"]:
+                if t["id"] not in have:
+                    run.warnings.append(f'{prefix}"{t.get("topic") or t["id"]}", so it was left out of the post.')
+            dropped = [{"id": t["id"], "topic": t.get("topic") or t["id"]}
+                       for t in run.topic_state["picked"] if t["id"] not in have]
         run.topic_state["dropped"] = dropped
         if not any(t["id"] in have for t in run.topic_state["picked"]):
             run.topic_state["picked"] = []
@@ -2203,8 +2214,8 @@ def topics_choice(req: TopicChoiceRequest) -> dict:
     bad = [i for i in ids if i not in valid]
     if bad:
         raise HTTPException(400, f"Not a topic of this run (or screened out): {', '.join(bad)}.")
-    if not 1 <= len(ids) <= 5:
-        raise HTTPException(400, "Pick between 1 and 5 topics.")
+    if not 1 <= len(ids) <= config.TOPIC_PICK_MAX:
+        raise HTTPException(400, f"Pick between 1 and {config.TOPIC_PICK_MAX} topics.")
     run.topic_state["pick"] = ids
     _reset_topic_downstream(run)
     run.topic_state["confirmed"] = True
@@ -2223,6 +2234,9 @@ def topics_replace(req: TopicReplaceRequest) -> dict:
     valid = {b["id"] for b in _backup_topics(run)}
     if not 1 <= len(ids) <= 5 or any(i not in valid for i in ids):
         raise HTTPException(400, "Pick 1 to 5 of the offered backup topics.")
+    need = config.TOPIC_WRITE_COUNT - len(run.topic_state.get("picked") or [])
+    if need <= 0:
+        raise HTTPException(400, f"The post already has {config.TOPIC_WRITE_COUNT} topics with facts.")
     result = run.topic_state["result"]
     new = [t for t in result["topics"] if t["id"] in ids]
     run.logger.info(f"BACKUP TOPICS: searching {ids}")
