@@ -1571,18 +1571,34 @@ def _backup_topics(run: RunState) -> list[dict]:
             for _, _, t in kept[:5]]
 
 
-def _step3_topics(run: RunState) -> dict:
+def _step3_topics(run: RunState, *, new_ids: set[str] | None = None) -> dict:
+    """When new_ids is given, facts are selected only for those topics and the earlier facts
+    (run.topic_state["items"]) are kept."""
     if not run.topic_state.get("picked"):
         raise HTTPException(400, "run the evidence step first")
     run.logger.info("STEP 3 (topic chain)")
     try:
         all_topics = topic_evidence._topics_with_players(run.topic_state["picked"], run.fact_sheet, run.topic_state["result"]["core"],
                                                         growth=run.topic_state.get("growth"))
-        items = topic_evidence.select(all_topics, run.topic_state["hits"], run.report.name, run.logger,
-                                      scope=run.topic_state["result"].get("scope"),
-                                      anchors=topic_passages.anchor_terms(run.report.name, run.topic_state["result"].get("scope"),
-                                                                          run.fact_sheet,
-                                                                          extra=_orient_vocabulary(run)))
+        def _select(topics):
+            return topic_evidence.select(topics, run.topic_state["hits"], run.report.name, run.logger,
+                                         scope=run.topic_state["result"].get("scope"),
+                                         anchors=topic_passages.anchor_terms(run.report.name, run.topic_state["result"].get("scope"),
+                                                                             run.fact_sheet,
+                                                                             extra=_orient_vocabulary(run)))
+        if new_ids is None:
+            items = _select(all_topics)
+        else:
+            fresh = _select([t for t in all_topics if t["id"] in new_ids])
+            old = list(run.topic_state.get("items") or [])
+            norm = lambda i: " ".join(str(i["text"]).lower().split())
+            seen = {norm(i) for i in old}
+            merged = old + [f for f in fresh if norm(f) not in seen]
+            items = []
+            for n, it in enumerate(merged, 1):
+                it = dict(it)
+                it["id"] = f"E{n}"
+                items.append(it)
         have = {i["topic"] for i in items}
         prefix = "No facts that answer the topic were found for "
         run.warnings = [w for w in run.warnings if not w.startswith(prefix)]
@@ -2229,7 +2245,7 @@ def topics_replace(req: TopicReplaceRequest) -> dict:
                 seen.add(h.url)
                 flat.append(h)
     run.hits = flat
-    out = _step3_topics(run)
+    out = _step3_topics(run, new_ids=set(ids))
     _persist_run(req.run_token, run)
     return out
 
