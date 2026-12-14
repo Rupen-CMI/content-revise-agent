@@ -116,6 +116,23 @@ function restoreResultIfAny() {
   return true;
 }
 
+// The restored draft may belong to another install; if this server has no such run, start fresh.
+async function verifyRestoredResult() {
+  if (!(state.run && state.run.token)) return;
+  try {
+    await apiGetRun(state.run.token);
+  } catch (err) {
+    if (err && err.status === 404) {
+      localStorage.removeItem(RUN_KEY);
+      localStorage.removeItem(RESULT_KEY);
+      resetForNewUpload();
+      render();
+    } else {
+      console.warn("Could not verify the saved draft:", err);
+    }
+  }
+}
+
 function saveRunPointer() {
   if (state.run && state.run.token) {
     localStorage.setItem(RUN_KEY, JSON.stringify({ token: state.run.token, nav: state.nav }));
@@ -2935,8 +2952,25 @@ function renderFinalPanel() {
   `).join("");
 
   const downloadBtn = document.getElementById("final-download-btn");
-  downloadBtn.onclick = () => {
-    window.location.href = `${API_BASE}/download/${encodeURIComponent(result.output_filename)}`;
+  downloadBtn.onclick = async () => {
+    // fetch instead of navigating, so an error never replaces the app page
+    downloadBtn.disabled = true;
+    try {
+      const resp = await fetch(`${API_BASE}/download/${encodeURIComponent(result.output_filename)}`);
+      if (!resp.ok) throw await _apiError(resp);
+      const url = URL.createObjectURL(await resp.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = result.output_filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      showError("Download", err);
+    } finally {
+      downloadBtn.disabled = false;
+    }
   };
 
   renderCanvasToolbar();
@@ -3643,6 +3677,7 @@ if (restoreResultIfAny()) {
   document.getElementById("sponsor-section").hidden = false;
   document.getElementById("run-controls").hidden = false;
   render();
+  verifyRestoredResult();
 } else {
   resumeRunIfAny().then(render);
 }
