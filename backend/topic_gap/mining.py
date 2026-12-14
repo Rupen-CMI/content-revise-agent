@@ -17,13 +17,12 @@ CACHE = Path(__file__).resolve().parent.parent / ".topic_cache"
 QUESTION_PREFIXES = ("what is", "how does", "how to", "how much does", "why", "is", "are",
                      "can", "does", "which", "when", "will", "who")
 _GOOGLE = "https://suggestqueries.google.com/complete/search?client=chrome&hl=en&gl={gl}&q={q}"
+# Google UK was dropped: it shares Google's per-address allowance and added ~3% of used phrases.
 ENGINES = {
     "google-us": _GOOGLE.replace("{gl}", "us"),
-    "google-gb": _GOOGLE.replace("{gl}", "gb"),
     "bing": "https://api.bing.com/qsonhs.aspx?type=cb&q={q}",
     "ddg": "https://duckduckgo.com/ac/?type=list&q={q}",
 }
-NO_ALPHA = {"google-gb"}
 MAX_STRIKES = 5
 TOPIC_LIMIT = 40
 QUERY_LIMIT = 1000   # at most this many searched phrases per market, the most-searched first (score order)
@@ -167,13 +166,12 @@ def fetch(engine, seed, logger):
     is_google = engine.startswith("google-")
     try:
         if is_google:
-            for attempt in (1, 2):
-                with google_pacer.slot():
-                    r = _CLIENT.get(url, timeout=6)
-                if google_pacer.is_refusal(r.status_code):
-                    google_pacer.refused()
-                    continue
-                break
+            with google_pacer.slot():
+                r = _CLIENT.get(url, timeout=6)
+            if google_pacer.is_refusal(r.status_code):
+                google_pacer.refused()
+                logger.info(f"[suggest] {engine} refused: HTTP {r.status_code}")
+                return None
         else:
             r = _CLIENT.get(url, timeout=6)
         if r.status_code == 204 or not r.content.strip():
@@ -308,27 +306,21 @@ def _acc(term):
 
 def _harvest_groups(groups, logger):
     jobs = [(seed, w * mult, eng, via, rung, accept) for via, rung, mult, seeds, accept in groups
-            for seed, w, kind in seeds for eng in ENGINES
-            if not (kind == "alpha" and eng in NO_ALPHA)]
+            for seed, w, kind in seeds for eng in ENGINES]
     strikes = {e: 0 for e in ENGINES}
     lock = threading.Lock()
-    start = google_pacer.refusal_count()
 
     def work(job):
         seed, w, eng, via, rung, accept = job
         with lock:
             if strikes[eng] >= MAX_STRIKES:
                 return job, None
+        if eng.startswith("google-") and google_pacer.blocked():
+            return job, None   # skipped while Google is paused; not a strike
         res = fetch(eng, seed, logger)
         if res is None:
             with lock:
                 strikes[eng] += 1
-                if (eng.startswith("google-") and google_pacer.refusal_count() - start >= 2
-                        and any(strikes[e] < MAX_STRIKES for e in ENGINES if e.startswith("google-"))):
-                    for e in ENGINES:
-                        if e.startswith("google-"):
-                            strikes[e] = MAX_STRIKES
-                    log.info("Google is refusing lookups; skipping the rest of the Google lookups for this search.")
         return job, res
 
     found = {}
@@ -372,6 +364,9 @@ def _harvest_groups(groups, logger):
     out.sort(key=lambda d: -d["score"])
     for e, (a, t) in counts.items():
         log.info(f"  {e}: answered {a}/{t}")
+    if google_pacer.blocked() and any(counts[e][0] < counts[e][1] for e in counts if e.startswith("google-")):
+        log.info("Google is refusing lookups; the rest of the Google lookups were skipped "
+                 "(Bing and DuckDuckGo carried on).")
     for e in ENGINES:
         if strikes[e] >= MAX_STRIKES:
             log.info(f"WARNING: {e} was cut off after {MAX_STRIKES} failures; results are incomplete.")
