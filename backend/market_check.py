@@ -44,6 +44,11 @@ _LABEL_DROP = {w[:-1] if len(w) > 3 and w.endswith("s") else w for w in (
     "market markets report reports size share analysis industry forecast global trend trends outlook growth statistic statistics "
     "research insight insights overview").split()}
 _LABEL_SMALL = {"and", "the", "of", "by", "to", "in", "for"}
+# Words report addresses always carry ("market-size-share-trends-analysis"), so the sitemap check drops them. When a market's own
+# name has one of them as part of its meaning, a near match (one extra word) is not counted for it, as it can be a different market.
+_UNCHECKABLE = {w[:-1] if len(w) > 3 and w.endswith("s") else w for w in (
+    "trend trends insight insights research analysis statistic statistics forecast outlook overview growth report reports "
+    "share size").split()}
 
 
 def _label_tokens(toks: list) -> tuple:
@@ -136,20 +141,28 @@ def _key(text: str) -> frozenset:
 
 def check_name(name: str, logger: logging.Logger) -> dict:
     """{"name", "firms": [hosts listing a report on exactly this market], "near_firms": [hosts listing a report whose market key is
-    this one plus ONE extra non-generic word], "seen": []}. Never raises."""
+    this one plus ONE extra non-generic word], "seen": []}. When the name itself holds a word report addresses always carry (trend,
+    insight ...), the check cannot tell it apart: "unverifiable" lists those words and near_firms stays empty (exact matches still counted). Never raises."""
     result = {"name": name, "firms": [], "near_firms": [], "seen": []}
     try:
         import external_reports
         core = external_reports._market_core(name)
+        words = re.findall(r"[a-z0-9]+", _QUALIFIER.sub("", core, count=1).lower())
+        stems = [t[:-1] if len(t) > 3 and t.endswith("s") else t for t in words if not t.isdigit()]
+        lost = sorted(w for w in stems if w in _UNCHECKABLE)
+        if lost:
+            result["unverifiable"] = lost
+            logger.info(f"[market-check] {name}: no near matches counted (its word(s) {lost} are dropped from report addresses, so a near match can be a different market)")
         keys = {_key(core), _key(_QUALIFIER.sub("", core, count=1))} - {frozenset()}
         index = _get_index(logger)
         hosts: set[str] = set()
         for k in keys:
             hosts |= index.get(k, {}).get("hosts", set())
         near: set[str] = set()
-        for ik, v in index.items():
-            if any(k < ik and len(ik - k) == 1 for k in keys):
-                near |= v.get("hosts", set())
+        if not lost:
+            for ik, v in index.items():
+                if any(k < ik and len(ik - k) == 1 for k in keys):
+                    near |= v.get("hosts", set())
         result["firms"] = sorted(hosts)
         result["near_firms"] = sorted(near - hosts)
     except Exception as e:  # noqa: BLE001 - a check must never break Step 1
