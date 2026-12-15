@@ -116,6 +116,13 @@ def topic_range(n_facts: int) -> tuple[int, int]:
     return 220, 300
 
 
+def players_range(n_news: int) -> tuple[int, int]:
+    """Word range of the key players block: the company list alone, plus room for each key-player news fact (capped at 120-160)."""
+    if n_news <= 0:
+        return 20, 50
+    return min(120, 20 + 35 * n_news), min(160, 50 + 40 * n_news)
+
+
 def _fact_weight(items: list[dict], tid: str) -> int:
     """Facts of one topic as the length rule counts them: direct facts whole, background facts half (rounded down)."""
     own = [i for i in items if i.get("topic") == tid]
@@ -133,7 +140,8 @@ def body_total(inp, topics) -> tuple[int, int]:
         a, b = (150, 190) if backed else (100, 130)
         lo, hi = lo + a, hi + b
     if has_players:
-        lo, hi = lo + 120, hi + 160
+        a, b = players_range(_fact_weight(items, "kp"))
+        lo, hi = lo + a, hi + b
     lo, hi = lo + 80, hi + 120
     for t in topics:
         a, b = topic_range(_fact_weight(items, t["id"]))
@@ -142,10 +150,10 @@ def body_total(inp, topics) -> tuple[int, int]:
 
 
 def _blocks(inp) -> tuple[bool, bool]:
-    """(has_snapshot, has_players): whether the post has a CMI-report snapshot block and a key players block (only key-player evidence feeds the latter, never the report)."""
+    """(has_snapshot, has_players): whether the post has a CMI-report snapshot block and a key players block (the latter is fed by the report's key-player list and any key-player news, never by the snapshot facts)."""
     items = list(inp.items.values())
-    has_snapshot = any("report_context" in (i.get("sections") or ()) for i in items)
-    has_players = any(i.get("topic") == "kp" for i in items)
+    has_snapshot = any("report_context" in (i.get("sections") or ()) and i.get("kind") != "players" for i in items)
+    has_players = any(i.get("topic") == "kp" or i.get("kind") == "players" for i in items)
     return has_snapshot, has_players
 
 
@@ -163,8 +171,10 @@ def build_prompt(market_name, report, inp, topics, sponsor, today=None, growth=N
                      "'CMI's report', 'the report', 'the research' or 'according to a report' (state each fact plainly, as the market's "
                      "own fact), and name no research firm.")
     items = list(inp.items.values())
-    report_facts = [i for i in items if "report_context" in (i.get("sections") or ()) and not i.get("historical")]
-    kp_facts = [i for i in items if i.get("topic") == "kp"]
+    report_facts = [i for i in items if "report_context" in (i.get("sections") or ()) and not i.get("historical")
+                    and i.get("kind") != "players"]
+    kp_news = [i for i in items if i.get("topic") == "kp"]
+    kp_facts = [i for i in items if i.get("kind") == "players"] + kp_news
     growth_facts = [i for i in items if i.get("topic") == "why"]
     labels = list((growth or {}).get("reasons") or [])
     has_snapshot, has_players = _blocks(inp)
@@ -201,10 +211,16 @@ def build_prompt(market_name, report, inp, topics, sponsor, today=None, growth=N
                       if has_snapshot else f"{facts_label}: none (this post states no market size, forecast or growth figure).")
     mode = writer.sponsor_mode(sponsor.text)
     lo, hi = body_total(inp, topics)
-    layout_kp = ("5. key_players: {\"heading\", \"paragraphs\", \"facts\"}, 120-160 words: two or three leading companies in prose "
-                 "(no bullet list), from the key-player facts only."
-                 if has_players else
-                 "5. key_players: null. Neither the report nor the news names the market's companies for this post, so it has no key players block and names no company as a market leader.")
+    kp_lo, kp_hi = players_range(_fact_weight(items, "kp"))
+    if has_players and kp_news:
+        layout_kp = (f"5. key_players: {{\"heading\", \"paragraphs\", \"facts\"}}, {kp_lo}-{kp_hi} words: name the market's leading companies from the key-player list, "
+                     + credit + ", then two or three of them in prose (no bullet list) through their key-player news facts only."
+                     " Say nothing about the companies beyond the list and those facts: no comments on what the list or the facts mean.")
+    elif has_players:
+        layout_kp = ("5. key_players: {\"heading\", \"paragraphs\", \"facts\"}, one or two sentences in one paragraph: name the market's leading companies from the key-player list, "
+                     + credit + ". Say nothing else about the companies or the group: no products, moves, shares, rankings or comments on what the list means.")
+    else:
+        layout_kp = "5. key_players: null. No key-player list or news names the market's companies for this post, so it has no key players block and names no company as a market leader."
     shape_kp = ('  "key_players": {"heading": "<heading>", "paragraphs": ["<paragraph>", "..."], "facts": ["<fact ids>"]},'
                 if has_players else '  "key_players": null,')
     facts_kp = f"Key-player facts (key players block):\n{_fact_block(kp_facts)}\n\n" if has_players else ""
@@ -353,7 +369,7 @@ def run_write(market_name, report, inp, topics, sponsor, logger, growth=None, ar
     kp = written.get("key_players")
     kp = kp if isinstance(kp, dict) else {}
     if not has_players:
-        logger.info("[write_topics] no key players block (neither the report nor the news names companies)")
+        logger.info("[write_topics] no key players block (no key-player list or news)")
     else:
         add("key_players", kp.get("heading"), ["key_players"], _paras(kp), kp.get("facts"))
     con = written.get("conclusion")
