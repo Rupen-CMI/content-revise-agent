@@ -82,8 +82,8 @@ def run_market(market):
         picked = [by_id[i] for i in pick if i in by_id]
 
         t1 = time.time()
-        hits_by = evidence.collect(picked, fact_sheet, res["core"], log)
-        all_topics = evidence._topics_with_players(picked, fact_sheet, res["core"])
+        hits_by = evidence.collect(picked, res["core"], log)
+        all_topics = evidence._topics_with_growth(picked)
         items = evidence.select(all_topics, hits_by, report.name, log)
         rec["evidence_seconds"] = round(time.time() - t1, 1)
 
