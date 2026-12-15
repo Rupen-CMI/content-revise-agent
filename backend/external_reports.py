@@ -345,7 +345,8 @@ def find_candidate_pages(
     return out
 
 
-def page_fact_sheet(market_name: str, url: str, text: str, logger: logging.Logger, today: date | None = None) -> dict:
+def page_fact_sheet(market_name: str, url: str, text: str, logger: logging.Logger, today: date | None = None,
+                    vouched: bool = False) -> dict:
     """One page read into a verified fact sheet whose figures are already moved by the variance. Empty headline when the
     page does not state the market's own figures; never raises."""
     if is_cmi_url(url):
@@ -361,21 +362,22 @@ def page_fact_sheet(market_name: str, url: str, text: str, logger: logging.Logge
     except llm.LLMError:
         logger.warning(f"[external] the fact sheet call failed for {url}", exc_info=True)
         raw = {}
-    fs = facts.validate_fact_sheet(raw, text, market_name, logger, today, outside=outside)
+    fs = facts.validate_fact_sheet(raw, text, market_name, logger, today, outside=outside, vouched=vouched)
     variance.vary_fact_sheet(fs, market_name)
     return fs
 
 
 def build_external_sheet(
     market_name: str, pages: list[tuple[str, str]] | list[tuple[str, str, str]], logger: logging.Logger,
-    today: date | None = None,
+    today: date | None = None, vouched: bool = False,
 ) -> tuple[dict, list[dict], dict[str, str]]:
     """Read every page in parallel and merge what they state. Returns (merged fact sheet, sources used, {url: page text}
     of those sources). The sheet's gaps list whatever no page stated for this market; pages that stated nothing usable
     are left out of the sources.
 
     Each page is `(url, text)` scoped to market_name, or `(url, text, market)` scoped to that page's own market (the
-    market the editor picked that the page was found for)."""
+    market the editor picked that the page was found for). `vouched`: every page was already judged to be about this
+    market (see facts.validate_fact_sheet)."""
     section(logger, "CALL: FACT SHEET (OUTSIDE REPORTS)")
     cmi_pages = [p[0] for p in pages if is_cmi_url(p[0])]
     if cmi_pages:
@@ -386,7 +388,7 @@ def build_external_sheet(
         return page[2] if len(page) > 2 and page[2] else market_name
 
     with ThreadPoolExecutor(_WORKERS) as ex:
-        sheets = list(ex.map(lambda p: page_fact_sheet(market_of(p), p[0], p[1], logger, today), pages))
+        sheets = list(ex.map(lambda p: page_fact_sheet(market_of(p), p[0], p[1], logger, today, vouched=vouched), pages))
     usable = []
     for page, fs in zip(pages, sheets):
         url, page_market = page[0], market_of(page)

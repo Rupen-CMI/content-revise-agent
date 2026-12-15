@@ -13,6 +13,7 @@ Imports pipeline for its shared helpers; pipeline never imports this module (mai
 """
 import logging
 import re
+import unicodedata
 from datetime import date, datetime, timedelta, timezone
 
 import feeds
@@ -373,20 +374,22 @@ def _region_entry(raw, which: str, source_norm: str, today: date, logger: loggin
 
 def validate_fact_sheet(
     raw: dict, report_text: str, market_name: str, logger: logging.Logger, today: date | None = None,
-    outside: dict | None = None,
+    outside: dict | None = None, vouched: bool = False,
 ) -> dict:
     """Turn the model's raw answer into a fact sheet in which every entry has been checked against `report_text`.
     Pure (no network, no LLM): the single place the 'nothing the page does not say' rule is enforced.
     `outside` ({"name", "url"}) marks the text as an outside report used in place of CMI's: every headline quote must then
     name the market in full (its own words, not just 'the market'), because nothing vouches that the page is about THIS
-    market, and each entry carries the outside source for the editor."""
+    market, and each entry carries the outside source for the editor. `vouched` says something else has already confirmed
+    the page is about this market (the topic step's page judge): its headline quotes then only have to read as a market
+    figure, as on a CMI page."""
     today = today or date.today()
     raw = raw if isinstance(raw, dict) else {}
     source_norm = _norm(report_text)
     fs = _empty_fact_sheet()
     table = {} if outside else table_headline(report_text, logger)
     for key in HEADLINE_KEYS:
-        entry = _headline_entry(raw.get(key), key, source_norm, market_name, bool(outside), "report", logger, report_text)
+        entry = _headline_entry(raw.get(key), key, source_norm, market_name, bool(outside) and not vouched, "report", logger, report_text)
         if key in table:
             if entry and _numbers(entry["value"]) != _numbers(table[key]["value"]):
                 logger.info(f"[facts] report {key}: the model read {entry['value']!r} but the coverage table says "
@@ -619,12 +622,67 @@ def _match_segment_drivers(fs: dict, logger: logging.Logger) -> None:
             e["split"] = e["name"] = ""
 
 
+_COMPANY_STOP = frozenset(
+    "the and of inc incorporated corp corporation co company companies ltd limited plc llc sa se ag spa s p a nv bv "
+    "gmbh kgaa group holdings holding international global".split()
+)
+
+
+def _company_parts(name: str) -> list[tuple[list[str], str]]:
+    """Per spelling form of a company name: (ordered tokens minus stopwords, initials of all tokens)."""
+    text = unicodedata.normalize("NFKD", str(name or ""))
+    text = "".join(c for c in text if not unicodedata.combining(c)).lower()
+    pieces = [re.sub(r"\([^)]*\)", " ", text)] + re.findall(r"\(([^)]*)\)", text)
+    parts: list[tuple[list[str], str]] = []
+    for piece in pieces:
+        piece = piece.replace("&", " and ").replace("+", " and ").replace("'", "").replace("’", "")
+        piece = " ".join(re.sub(r"[^a-z0-9]+", " ", piece).split())
+        prev = None
+        while prev != piece:  # "p and g" -> "pg"
+            prev = piece
+            piece = re.sub(r"\b([a-z]) and ([a-z])\b", r"\1\2", piece)
+        raw = piece.split()
+        joined: list[str] = []
+        run = ""
+        for tok in raw + [""]:
+            if len(tok) == 1:
+                run += tok
+                continue
+            if run:
+                joined.append(run)
+                run = ""
+            if tok:
+                joined.append(tok)
+        initials = "".join(t[0] for t in joined if t not in ("the", "and", "of"))
+        tokens = [t for t in joined if t not in _COMPANY_STOP]
+        if tokens:
+            parts.append((tokens, initials))
+    return parts
+
+
+def _same_company(a: str, b: str) -> bool:
+    """Two spellings of one company."""
+    pa, pb = _company_parts(a), _company_parts(b)
+    for ta, ia in pa:
+        for tb, ib in pb:
+            if ta == tb or "".join(ta) == "".join(tb):
+                return True
+            small, big = (ta, tb) if len(ta) <= len(tb) else (tb, ta)
+            if big[:len(small)] == small:
+                return True
+            if len(ta) == 1 and len(ta[0]) > 1 and ta[0] == ib:
+                return True
+            if len(tb) == 1 and len(tb[0]) > 1 and tb[0] == ia:
+                return True
+    return False
+
+
 def _players(raw, source_norm: str, logger: logging.Logger) -> list[str]:
     """Company names the model read off the page: each must appear in the page text (legal suffixes dropped), unique."""
     out: list[str] = []
     for name in raw if isinstance(raw, list) else []:
         clean = reports._clean_player_final(str(name or "").split(",")[0])  # a name holds no comma; "X B.V., Netherlands" is name + country
-        if len(clean) < 3 or clean.lower() in (o.lower() for o in out):
+        if len(clean) < 3 or any(_same_company(clean, o) for o in out):
             continue
         if _norm(clean) not in source_norm:
             logger.info(f"[facts] player {clean!r} dropped: not in the report text")
@@ -893,15 +951,23 @@ def _same_split(a: frozenset[str], b: frozenset[str]) -> bool:
 
 def merge_fact_sheets(sheets: list[dict], sources: list[dict]) -> dict:
     """One fact sheet from several, in the order given (the first is the primary). The headline figures come from ONE
-    sheet, the first with the most of them, so size, forecast and growth rate always agree with each other. Segment
-    splits the primary lacks, a region leader or fastest region it lacks, statements and players of the others are added
-    (a statement that says what an earlier one says is skipped). `sources` ([{name, url, kind}]) is kept on the result,
-    with the combined audit of any outside report's varied figures. Pure."""
+    sheet, the one with the most current (not stale) headline figures, the newest market size breaking ties, so size,
+    forecast and growth rate always agree with each other. Segment splits the primary lacks, a region leader or fastest
+    region it lacks, statements and players of the others are added (a statement that says what an earlier one says is
+    skipped). `sources` ([{name, url, kind}]) is kept on the result, with the combined audit of any outside report's
+    varied figures. Pure."""
     if not sheets:
         empty = _empty_fact_sheet()
         empty.update({"sources": list(sources), "variance": [], "report_mode": "cmi"})
         return empty
-    lead = max(range(len(sheets)), key=lambda i: (len([k for k in HEADLINE_KEYS if sheets[i].get(k)]), -i))
+    # An older report's 2021 figures must not win over a current report's just because it was read first.
+    def _lead_rank(i: int) -> tuple:
+        s = sheets[i]
+        current = len([k for k in HEADLINE_KEYS if s.get(k) and not s[k].get("stale")])
+        size_years = _years((s.get("size") or {}).get("when") or "")
+        return (current, max(size_years, default=0), -i)
+
+    lead = max(range(len(sheets)), key=_lead_rank)
     ordered = [sheets[lead]] + [s for i, s in enumerate(sheets) if i != lead]
     merged = _empty_fact_sheet()
     for key in HEADLINE_KEYS:
@@ -934,7 +1000,7 @@ def merge_fact_sheets(sheets: list[dict], sources: list[dict]) -> dict:
     players: list[str] = []
     for sheet in ordered:
         for name in sheet.get("players") or []:
-            if name.lower() not in (p.lower() for p in players):
+            if not any(_same_company(name, p) for p in players):
                 players.append(name)
     merged["players"] = players
     merged["gaps"] = headline_gaps(merged)

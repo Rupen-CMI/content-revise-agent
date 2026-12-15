@@ -65,8 +65,8 @@ original = copy.deepcopy(fs)
 audit = variance.vary_fact_sheet(fs, MARKET)
 check("variance: every headline figure moved", all(fs[k]["value"] != original[k]["value"] for k in ("size", "forecast", "cagr")))
 check("variance: the original is kept beside the shown value", fs["size"]["original_value"] == "USD 500.0 million")
-size_ratio = variance._amount(fs["size"]["value"]) / 500.0
-forecast_ratio = variance._amount(fs["forecast"]["value"]) / 800.0
+size_ratio = variance._amount(fs["size"]["value"]) / 500e6
+forecast_ratio = variance._amount(fs["forecast"]["value"]) / 800e6
 check("variance: size moves by 3 to 5 percent", 0.029 <= abs(size_ratio - 1) <= 0.051, str(size_ratio))
 check("variance: forecast moves by 3 to 5 percent", 0.029 <= abs(forecast_ratio - 1) <= 0.051, str(forecast_ratio))
 size_v, forecast_v = variance._amount(fs["size"]["value"]), variance._amount(fs["forecast"]["value"])

@@ -95,7 +95,7 @@ def fake_chat_json(*args, **kwargs):
     raise AssertionError("no LLM call may happen in this test")
 
 
-def fake_page_fact_sheet(market_name: str, url: str, text: str, logger, today=None) -> dict:
+def fake_page_fact_sheet(market_name: str, url: str, text: str, logger, today=None, vouched=False) -> dict:
     """Exactly what the real page_fact_sheet does around the model: validate, then vary. Records its market."""
     STATE["fact_sheet_markets"].append(market_name)
     quote = f"The {market_name} is estimated to be valued at USD 500.0 million in 2025 and is expected to reach " \
@@ -193,7 +193,7 @@ check("candidates: a page with no market wording is not a report", not external_
 check("candidates: a market report page is", external_reports.looks_like_report("rival.example", "Widget Market Size and Forecast", ""))
 
 # a page with segments but no headline figure for THIS market (a neighbouring market's page) is not used at all
-def segments_only(market_name, url, text, logger, today=None):
+def segments_only(market_name, url, text, logger, today=None, vouched=False):
     fs = facts._empty_fact_sheet()
     fs["segments"] = [{"id": "fs.segments.0", "type": "By Type", "items": ["A", "B"], "figures": {}, "dominant": None}]
     fs["drivers"] = [{"id": "fs.drivers.0", "text": "Demand grows.", "quote": "q", "historical": False}]

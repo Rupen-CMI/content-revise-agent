@@ -4,6 +4,7 @@ no report at all) filled from the market's own figures on one web-searched outsi
 Run from backend/: python devtools/test_gap_external.py
 """
 import copy
+import math
 import logging
 import sys
 from datetime import date, datetime, timezone
@@ -80,8 +81,8 @@ fs.update({
 })
 before = copy.deepcopy({k: fs[k] for k in ("size", "forecast", "cagr")})
 audit = variance.vary_headline_entries(fs, MARKET, SOURCE)
-size_ratio = variance._amount(fs["size"]["value"]) / 500.0
-forecast_ratio = variance._amount(fs["forecast"]["value"]) / 850.0
+size_ratio = variance._amount(fs["size"]["value"]) / 500e6
+forecast_ratio = variance._amount(fs["forecast"]["value"]) / 850e6
 check("vary_headline_entries: size moves by 3 to 5 percent", 0.029 <= abs(size_ratio - 1) <= 0.051, str(size_ratio))
 check("vary_headline_entries: forecast moves by 3 to 5 percent", 0.029 <= abs(forecast_ratio - 1) <= 0.051, str(forecast_ratio))
 cagr_v = float(fs["cagr"]["value"].rstrip("%"))
@@ -161,8 +162,8 @@ finally:
 check("fill: the sheet states all three headline figures after the web fill",
       gapped["size"] and gapped["forecast"] and gapped["cagr"] and not gapped["gaps"])
 check("fill: the accepted figures are marked external AND varied", gapped["size"]["external"] and gapped["size"]["varied"])
-size_ratio = variance._amount(gapped["size"]["value"]) / 500.0
-forecast_ratio = variance._amount(gapped["forecast"]["value"]) / 850.0
+size_ratio = variance._amount(gapped["size"]["value"]) / 500e6
+forecast_ratio = variance._amount(gapped["forecast"]["value"]) / 850e6
 check("fill: size and forecast were varied by 3 to 5 percent",
       0.029 <= abs(size_ratio - 1) <= 0.051 and 0.029 <= abs(forecast_ratio - 1) <= 0.051, f"{size_ratio}, {forecast_ratio}")
 cagr_v = float(gapped["cagr"]["value"].rstrip("%"))
@@ -173,7 +174,7 @@ check("fill: the outside page is appended to the sources once, marked external",
 check("fill: one warning tells the editor where the figures came from and that they moved",
       len(out) == 1 and "web search" in out[0] and "3-5%" in out[0], str(out))
 check("fill: varying is seeded from market + url, so the same page always shows the same figures",
-      variance.vary_headline_entries(gapped, MARKET, gapped["figure_source"]) == [] and variance._amount(gapped["size"]["value"]) == size_ratio * 500.0)
+      variance.vary_headline_entries(gapped, MARKET, gapped["figure_source"]) == [] and math.isclose(variance._amount(gapped["size"]["value"]), size_ratio * 500e6, rel_tol=1e-9))
 
 # a second call is still a no-op (the sheet now has headline figures, so nothing is re-mixed)
 facts.run_figure_gap_search, llm.chat_json = refuse, refuse
@@ -203,7 +204,7 @@ rows = variance.vary_fact_sheet(outsheet, MARKET)
 check("regression: vary_fact_sheet still varies an outside sheet", len(rows) == 3 and outsheet["size"]["value"] != "USD 500.0 million")
 check("regression: after vary_fact_sheet, vary_headline_entries does not move the figures again",
       variance.vary_headline_entries(outsheet, MARKET, SOURCE) == []
-      and variance._amount(outsheet["size"]["value"]) != 500.0 and len(outsheet["variance"]) == 3)
+      and variance._amount(outsheet["size"]["value"]) != 500e6 and len(outsheet["variance"]) == 3)
 
 cmi_sheet = facts.validate_fact_sheet(RAW_RAW, RAW_PAGE, MARKET, LOG, TODAY)
 check("regression: vary_fact_sheet still leaves a CMI sheet alone",

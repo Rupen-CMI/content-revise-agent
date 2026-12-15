@@ -50,7 +50,8 @@ def _format(value: float, decimals: int, comma: bool) -> str:
 
 def scale_token(token: str, factor: float) -> str:
     """The numeric token scaled by `factor`, written with the same decimals and thousands commas, and never equal to the
-    original (a rounding that lands on the same digits is nudged by one unit of the last digit)."""
+    original (a rounding that lands on the same digits is nudged by one unit of the last digit); when a small value's
+    rounding leaves the 3-5% band, up to 2 extra decimals are tried to land inside it."""
     plain = token.replace(",", "")
     decimals, comma = _decimals(plain), "," in token
     original = float(plain)
@@ -58,6 +59,13 @@ def scale_token(token: str, factor: float) -> str:
     if shown.replace(",", "") == plain:
         step = 10 ** -decimals if decimals else 1
         shown = _format(original + (step if factor >= 1 else -step), decimals, comma)
+    if original and LOW - 1e-9 <= abs(factor - 1) <= HIGH + 1e-9:
+        def off(s: str) -> bool:
+            return not (LOW - 1e-9 <= abs(float(s.replace(",", "")) / original - 1) <= HIGH + 1e-9)
+        extra = 0
+        while off(shown) and extra < 2:
+            extra += 1
+            shown = _format(original * factor, decimals + extra, comma)
     return shown
 
 
@@ -80,9 +88,24 @@ def _first_number(text: str) -> str | None:
     return None
 
 
+_UNITS = {"thousand": 1e3, "k": 1e3, "million": 1e6, "mn": 1e6, "mm": 1e6, "billion": 1e9, "bn": 1e9,
+          "trillion": 1e12, "tn": 1e12}
+_UNIT_RE = re.compile(r"\s*(thousand|trillion|billion|million|mn|mm|bn|tn|k)\b\.?", re.I)
+
+
 def _amount(text: str) -> float | None:
+    """The first amount in the text in plain units, so a size in millions and a forecast in billions compare correctly."""
     token = _first_number(text)
-    return float(token.replace(",", "")) if token else None
+    if not token:
+        return None
+    value = float(token.replace(",", ""))
+    at = (text or "").find(token)
+    for m in _NUM_RE.finditer(text or ""):
+        if m.group(0) == token and not _YEAR_RE.fullmatch(token):
+            at = m.start()
+            break
+    unit = _UNIT_RE.match(text, at + len(token))
+    return value * _UNITS[unit.group(1).lower()] if unit else value
 
 
 def _year(text: str) -> int | None:
