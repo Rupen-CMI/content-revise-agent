@@ -1306,7 +1306,7 @@ FIELDS
 - us: statements the page makes about the United States specifically (not North America or the world).
 - drivers: what the page says pushes the market's growth, one entry per distinct driver.
 - opportunities: what the page presents as openings for the market, one entry per distinct opportunity.
-- players: the companies the page names as key or leading players, each written as the page writes the name without a legal suffix (Inc., Ltd, LLC).
+- players: the companies the page names as key or leading players, each written as the page writes the name without a legal suffix (Inc., Ltd, LLC). A company whose own name contains commas is one entry, never split into several. Only names from the page's own list or text of companies in this market: never words from the page's menus, footer or legal notices.
 
 TESTS BEFORE ANSWERING
 - Every "quote" appears word for word in the page text.

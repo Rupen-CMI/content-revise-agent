@@ -97,6 +97,7 @@ import variance
 import writer
 from topic_gap import engine as topic_engine, evidence as topic_evidence, write as topic_write, finalize as topic_finalize
 from topic_gap import passages as topic_passages
+from topic_gap import market_sheet
 from docx_io import OUTPUT_DIR, Link, Paragraph, SourceArticle, read_docx
 from llm import LLMError
 from pipeline import PipelineError
@@ -1430,9 +1431,21 @@ def _ensure_topics(run: RunState, refresh: bool = False, rival_mode: str | None 
                    else run.article.title + "\n" + run.article.body[:1500])
         cmi_report = run.report if run.report_mode != "external" else None
         try:
-            result = topic_engine.run_topics(market, context, cmi_report, run.logger, refresh=refresh, rival_mode=rival_mode)
+            result = topic_engine.run_topics(
+                market, context, cmi_report, run.logger, refresh=refresh, rival_mode=rival_mode,
+                sheet_exclude_hosts=[search.urlparse(l.url).netloc.lower().removeprefix("www.")
+                                     for l in run.sponsor.links if l.is_external])
         except (PipelineError, LLMError, LiveFetchError) as e:
             raise _pipeline_failure(run.logger, "Topics step", e)
+        sheet = result.pop("market_sheet", None)
+        if sheet is not None and run.report_kind == "none":
+            # the no-CMI run's empty placeholder sheet becomes the sheet read from the rival pages (same object as its tab's)
+            warnings = sheet.pop("warnings", [])
+            run.fact_sheet.clear()
+            run.fact_sheet.update(sheet)
+            run.report_warnings = list(warnings)
+            if run.report_tabs.get("none"):
+                run.report_tabs["none"]["warnings"] = list(warnings)
         run.topic_state["result"] = result
         run.topic_state["pick"] = list(result["pick"])
         _reset_topic_downstream(run)
@@ -1476,7 +1489,9 @@ def _topics_payload(run: RunState) -> dict:
     hits = run.topic_state.get("hits") or {}
     return {"chain_mode": config.CHAIN_MODE, "result": result or None, "pick": run.topic_state.get("pick", []),
             "evidence_counts": {tid: len(h) for tid, h in hits.items()},
-            "confirmed": bool(run.topic_state.get("picked")) or bool(run.topic_state.get("confirmed"))}
+            "confirmed": bool(run.topic_state.get("picked")) or bool(run.topic_state.get("confirmed")),
+            "fact_sheet": run.fact_sheet, "fact_sheet_warnings": list(run.report_warnings or []),
+            "report_mode": run.report_mode}
 
 
 def _step2_topics(run: RunState) -> dict:
@@ -2114,6 +2129,8 @@ def topics_cmi(req: TopicsCmiRequest) -> dict:
         except (PipelineError, LLMError, LiveFetchError) as e:
             raise _pipeline_failure(run.logger, "CMI report", e)
         timer.summary()
+        # the post takes only the market figures, a few drivers and the key players from the report
+        market_sheet.reduce_sheet(built["fact_sheet"])
         kind = "cmi"
         if chosen:
             market, run.picked_report_ids = chosen[0].keyword, [chosen[0].news_id]

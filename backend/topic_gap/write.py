@@ -169,6 +169,8 @@ def build_prompt(market_name, report, inp, topics, sponsor, today=None, growth=N
     labels = list((growth or {}).get("reasons") or [])
     has_snapshot, has_players = _blocks(inp)
     credit = "credited to CMI" if linked else "stated plainly, with no report, firm or source named"
+    facts_label = "CMI report facts" if linked else "Market facts"
+    facts_ref = "the CMI report facts" if linked else "the market facts"
     backed = []
     for n, label in enumerate(labels, 1):
         if any("reason" not in g for g in growth_facts):
@@ -179,24 +181,24 @@ def build_prompt(market_name, report, inp, topics, sponsor, today=None, growth=N
             backed.append((label, own_g))
     if growth_facts and backed:
         snapshot_rule = ("snapshot: {\"heading\", \"paragraphs\", \"facts\"}, 150-190 words in one or two paragraphs. First the market's size, "
-                         "forecast and growth rate, from the report facts only, " + credit + ". Then why the market is growing, only through "
+                         "forecast and growth rate, from " + facts_ref + " only, " + credit + ". Then why the market is growing, only through "
                          "the growth reasons listed under FACTS: name each in a few words of your own and state its facts as the events and figures themselves, "
                          "as far as their source's words go. Never retell the report's own explanation of a reason, and never state how many "
                          "reasons there are.")
     else:
         snapshot_rule = ("snapshot: {\"heading\", \"paragraphs\", \"facts\"}, 100-130 words: the market's size, forecast and growth, "
-                         "from the report facts only, " + credit + ".")
+                         "from " + facts_ref + " only, " + credit + ".")
     layout_snapshot = (
         snapshot_rule
         if has_snapshot else
-        "snapshot: null. There is no CMI report for this post, so it has no snapshot block and states no market size, forecast or growth figure.")
+        "snapshot: null. This post has no market figures, so it has no snapshot block and states no market size, forecast or growth figure.")
     shape_snapshot = ('  "snapshot": {"heading": "<heading>", "paragraphs": ["<paragraph>", "..."], "facts": ["<fact ids>"]},'
                       if has_snapshot else '  "snapshot": null,')
-    facts_snapshot = (f"CMI report facts (for the snapshot block only; no other block uses them):\n{_fact_block(report_facts)}"
+    facts_snapshot = (f"{facts_label} (for the snapshot block only; no other block uses them):\n{_fact_block(report_facts)}"
                       + ("\n\nGrowth reasons and the evidence for each (the snapshot only):\n"
                          + "\n\n".join(f"Growth reason: {l}\n{_fact_block(g)}" for l, g in backed)
                          if growth_facts and backed else "")
-                      if has_snapshot else "CMI report facts: none (no CMI report is used for this post).")
+                      if has_snapshot else f"{facts_label}: none (this post states no market size, forecast or growth figure).")
     mode = writer.sponsor_mode(sponsor.text)
     lo, hi = body_total(inp, topics)
     layout_kp = ("5. key_players: {\"heading\", \"paragraphs\", \"facts\"}, 120-160 words: two or three leading companies in prose "
@@ -242,7 +244,7 @@ LAYOUT (in this order), returned as JSON
    Retained text and client rules:
 {client_block}
 3. {layout_snapshot}
-4. topics: one object per picked topic, in the given order: {{"id", "heading", "paragraphs", "facts"}}, each as long as the length its topic block gives. The heading answers the reader's search: for about half of the topic headings (at least one) use a question as people search it; the others a short topic phrase. The section answers the analyst question with one claim, stated in its first two sentences and no more strongly than the topic's facts show. The rest of the section states the facts behind that claim, each as the event, figure or action itself and no further than its "shows" note, in the order that builds the case. Where facts differ in place, scale or date, keep them apart rather than adding them up into one trend. After the facts, the section may give CMI's reading of what they mean for the market in one or two sentences, worded as an inference. Write it from the market's side, never as a buyer's guide: never explain how a product or service works and never advise a single buyer. Use only that topic's facts; the CMI report facts belong to the snapshot alone.
+4. topics: one object per picked topic, in the given order: {{"id", "heading", "paragraphs", "facts"}}, each as long as the length its topic block gives. The heading answers the reader's search: for about half of the topic headings (at least one) use a question as people search it; the others a short topic phrase. The section answers the analyst question with one claim, stated in its first two sentences and no more strongly than the topic's facts show. The rest of the section states the facts behind that claim, each as the event, figure or action itself and no further than its "shows" note, in the order that builds the case. Where facts differ in place, scale or date, keep them apart rather than adding them up into one trend. After the facts, the section may give CMI's reading of what they mean for the market in one or two sentences, worded as an inference. Write it from the market's side, never as a buyer's guide: never explain how a product or service works and never advise a single buyer. Use only that topic's facts; {facts_ref} belong to the snapshot alone.
 {layout_kp}
 6. conclusion: {{"heading", "paragraphs"}}, 80-120 words, no digits, restates no figure, its last sentence is a CMI analyst view.
 7. faq_questions: one question per picked topic, in the topic order. Each asks what a reader of market research wants to know about that topic in this market: the demand or spending it creates and how fast that is changing, who buys and why, which companies lead or compete, how prices are moving, what regulation or technology is changing, or the outlook. Never how something works, how to do something, or what one buyer or provider does or should do. Word it the way people type a question into Google: plain words, no jargon or acronyms the public would not use, 6 to 14 words, naming the topic's subject, ending with a question mark. No two questions ask the same thing, none repeats a topic heading word for word, and the post you write must answer each one with its facts. Write the questions only, no answers.

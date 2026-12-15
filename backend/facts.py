@@ -408,7 +408,7 @@ def validate_fact_sheet(
         fs[key] = _statement_list(raw.get(key), key, source_norm, today, logger, polarity.market_words(market_name),
                                   extra=("split", "name") if key == "segment_drivers" else ())
     _match_segment_drivers(fs, logger)
-    fs["players"] = _players(raw.get("players"), source_norm, logger)
+    fs["players"] = _players(raw.get("players"), source_norm, logger, market_name)
     fs["gaps"] = headline_gaps(fs)
     return fs
 
@@ -677,15 +677,35 @@ def _same_company(a: str, b: str) -> bool:
     return False
 
 
-def _players(raw, source_norm: str, logger: logging.Logger) -> list[str]:
-    """Company names the model read off the page: each must appear in the page text (legal suffixes dropped), unique."""
+_PAGE_FURNITURE = (
+    "mentions legales", "mentions légales", "privacy policy", "privacy notice", "cookie policy", "cookies policy", "cookie settings", "terms of", "terms and conditions", "copyright",
+    "all rights reserved", "legal notice", "imprint", "sitemap", "contact us", "about us", "log in", "login", "sign in",
+    "subscribe", "newsletter", "disclaimer", "read more", "request sample", "buy now")
+_MARKET_FILLER = {"market", "markets", "service", "services", "solution", "solutions", "industry", "global", "the", "and", "of"}
+_FOREIGN_FORM = re.compile(
+    r"[\s,]+(?:sp\.?\s*z\s*o\.?\s*o\.?|s\.?\s*r\.?\s*o\.?|pte\.?(?:\s+ltd\.?)?|private(?:\s+limited)?|pvt\.?\s+ltd\.?)$", re.I)
+
+
+def _players(raw, source_norm: str, logger: logging.Logger, market_name: str = "") -> list[str]:
+    """Company names the model read off the page: each must appear in the page text as a whole name (legal suffixes
+    dropped), unique, and not page furniture or the market's own name."""
     out: list[str] = []
+    market_tokens = set(re.findall(r"[a-z0-9]+", market_name.lower())) | _MARKET_FILLER
     for name in raw if isinstance(raw, list) else []:
         clean = reports._clean_player_final(str(name or "").split(",")[0])  # a name holds no comma; "X B.V., Netherlands" is name + country
+        clean = _FOREIGN_FORM.sub("", clean).strip()
         if len(clean) < 3 or any(_same_company(clean, o) for o in out):
             continue
-        if _norm(clean) not in source_norm:
-            logger.info(f"[facts] player {clean!r} dropped: not in the report text")
+        if not re.search(r"(?<![a-z0-9])" + re.escape(_norm(clean)) + r"(?![a-z0-9])", source_norm):
+            logger.info(f"[facts] player {clean!r} dropped: not in the report text as a whole name")
+            continue
+        low = clean.lower()
+        if any(f in low or f in _norm(clean) for f in _PAGE_FURNITURE):
+            logger.info(f"[facts] player {clean!r} dropped: page furniture, not a company")
+            continue
+        tokens = re.findall(r"[a-z0-9]+", low)
+        if market_name and tokens and all(t in market_tokens for t in tokens):
+            logger.info(f"[facts] player {clean!r} dropped: the market's own name, not a company")
             continue
         out.append(clean)
     return out

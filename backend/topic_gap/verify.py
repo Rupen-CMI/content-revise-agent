@@ -16,7 +16,7 @@ VERIFY_USER = """TASK
 Judge every numbered sentence of the post against the sources below.
 
 SOURCES
-CMI report facts:
+{report_label}:
 {report_facts}
 
 Evidence facts, each with the source's own words:
@@ -113,11 +113,12 @@ def verify_post(sections, inp, article_text, logger):
         return sections
 
     items = (getattr(inp, "items", None) or {}).values()
-    report = [i for i in items if i.get("source") == "CMI report"]
+    report = [i for i in items if "report_context" in (i.get("sections") or ())]
+    report_label = "CMI report facts" if getattr(inp, "link_report", True) else "Market facts (stated plainly in the post; no source is named for them)"
     evid = [i for i in items if i.get("kind") == "evidence"]
     report_facts = "\n".join(f"- [{i.get('id')}] {i.get('text', '')}" for i in report) or "(none)"
     evidence = "\n".join(_fact_line(i) for i in evid) or "(none)"
-    user = VERIFY_USER.format(report_facts=report_facts, evidence=evidence,
+    user = VERIFY_USER.format(report_label=report_label, report_facts=report_facts, evidence=evidence,
                               article=(article_text or "")[:4000] or "(none)", sentences="\n".join(lines))
     try:
         data = llm.chat_json(VERIFY_SYSTEM, user, call_name="verify_post", logger=logger, temperature=0, max_tokens=8000)

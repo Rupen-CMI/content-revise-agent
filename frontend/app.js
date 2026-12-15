@@ -195,6 +195,7 @@ async function resumeRunIfAny() {
     run.cmiPick = (data.picked_report_ids || [])[0] ?? (run.cmiMatch ? run.cmiMatch.news_id : null);
     run.reportMode = run.reportMode || null;
     run.topics = data.topics || null;
+    run.factSheetWarnings = (data.topics && data.topics.fact_sheet_warnings) || [];
     run.topicsConfirmed = false;
     if (data.sections && data.sections.length) {
       run.stage = "write_done";
@@ -1772,7 +1773,7 @@ function fsSourceHtml(fs, entry) {
   return fs.report_mode === "external" ? escapeHtml((fs.external || {}).name || "competitor report") : "CMI report";
 }
 
-function factSheetViewHtml(fs, kind) {
+function factSheetViewHtml(fs, kind, compact = false) {
   const competitor = kind === "competitor" && !fs.built_by_editor;   // an own sheet has no original to compare with
   const cols = competitor ? 4 : 3;
   const base = fsSourceHtml(fs, null);
@@ -1819,8 +1820,8 @@ function factSheetViewHtml(fs, kind) {
   }
   block("Headline figures");
 
-  const segs = fs.segments || [];
-  if (!segs.length) rows.push(gapRow("Segmentation"));
+  const segs = compact ? [] : (fs.segments || []);
+  if (!segs.length && !compact) rows.push(gapRow("Segmentation"));
   for (const seg of segs) {
     const was = seg.agent_original ? `<div class="fs-agent">Agent read this split as: ${escapeHtml(seg.agent_original.type)} (${escapeHtml((seg.agent_original.items || []).join(", "))})</div>` : "";
     rows.push(`<tr class="fs-subsection"><th colspan="${cols}">${escapeHtml(seg.type)}${badge(seg)}${was}</th></tr>`);
@@ -1837,7 +1838,7 @@ function factSheetViewHtml(fs, kind) {
   }
   block("Segmentation");
 
-  for (const [k, label] of [["leader", "Leading region"], ["fastest", "Fastest-growing region"]]) {
+  for (const [k, label] of compact ? [] : [["leader", "Leading region"], ["fastest", "Fastest-growing region"]]) {
     const r = (fs.regions || {})[k];
     if (!r) { rows.push(gapRow(label)); continue; }
     const was = r.agent_value ? `${r.agent_value.name}${r.agent_value.basis ? ` (${r.agent_value.basis})` : ""}` : "";
@@ -1846,6 +1847,7 @@ function factSheetViewHtml(fs, kind) {
   block("Regions");
 
   for (const [key, title] of FS_STATEMENTS) {
+    if (compact && key !== "drivers") continue;
     const items = fs[key] || [];
     if (!items.length) { rows.push(gapRow(title)); block(title); continue; }
     items.forEach((e, i) => rows.push(row(String(i + 1),
@@ -1901,7 +1903,7 @@ function draftToEdits(d) {
   };
 }
 
-function factSheetEditHtml(d, fs, kind) {
+function factSheetEditHtml(d, fs, kind, compact = false) {
   const inp = (path, value, placeholder) =>
     `<input type="text" class="text-input fs-input" data-path="${path}" value="${escapeHtml(value || "")}" placeholder="${escapeHtml(placeholder || "")}">`;
   const btn = (act, label, attrs = "", cls = "btn btn-secondary btn-small") => `<button type="button" class="${cls}" data-act="${act}" ${attrs}>${label}</button>`;
@@ -1921,8 +1923,9 @@ function factSheetEditHtml(d, fs, kind) {
     const note = kind === "competitor" && e && e.original_value ? `<div class="fs-hint">Competitor original: ${escapeHtml(e.original_value)} &middot; adjusted: ${escapeHtml(e.value)}</div>` : "";
     out.push(`<div class="fs-edit-row"><label class="fs-edit-label">${label}</label>${inp(`${key}.value`, d[key].value, gapHint)}${inp(`${key}.when`, d[key].when, whenLabel)}</div>${note}`);
   }
-  out.push(`</section><section class="fs-edit-group"><h4>Segmentation</h4>`);
-  d.segments.forEach((g, i) => {
+  out.push(`</section>`);
+  if (!compact) out.push(`<section class="fs-edit-group"><h4>Segmentation</h4>`);
+  (compact ? [] : d.segments).forEach((g, i) => {
     out.push(`<div class="fs-edit-card"><div class="fs-edit-row">${inp(`segments.${i}.type`, g.type, "Split name, e.g. By Type")}${x("remove-seg", `data-i="${i}"`)}</div>`);
     g.items.forEach((it, j) => {
       out.push(`<div class="fs-edit-row"><input type="radio" class="fs-lead" name="fs-lead-${i}" data-lead="${i}" value="${j}" ${g.leadIdx === j ? "checked" : ""} title="Leading category">`
@@ -1932,12 +1935,15 @@ function factSheetEditHtml(d, fs, kind) {
     });
     out.push(`<div class="btn-row">${btn("add-cat", "Add a category", `data-i="${i}"`)}${btn("no-lead", "No leading category", `data-i="${i}"`)}</div></div>`);
   });
-  out.push(`<div class="btn-row">${btn("add-seg", "Add a segment split")}</div></section><section class="fs-edit-group"><h4>Regions</h4>`);
-  for (const [k, label] of [["leader", "Leading region"], ["fastest", "Fastest-growing region"]]) {
-    out.push(`<div class="fs-edit-row"><label class="fs-edit-label">${label}</label>${inp(`regions.${k}.name`, d.regions[k].name, gapHint)}${inp(`regions.${k}.basis`, d.regions[k].basis, "Basis (a year, a share, a reason)")}</div>`);
+  if (!compact) {
+    out.push(`<div class="btn-row">${btn("add-seg", "Add a segment split")}</div></section><section class="fs-edit-group"><h4>Regions</h4>`);
+    for (const [k, label] of [["leader", "Leading region"], ["fastest", "Fastest-growing region"]]) {
+      out.push(`<div class="fs-edit-row"><label class="fs-edit-label">${label}</label>${inp(`regions.${k}.name`, d.regions[k].name, gapHint)}${inp(`regions.${k}.basis`, d.regions[k].basis, "Basis (a year, a share, a reason)")}</div>`);
+    }
+    out.push(`</section>`);
   }
-  out.push(`</section>`);
   for (const [key, title] of FS_STATEMENTS) {
+    if (compact && key !== "drivers") continue;
     out.push(`<section class="fs-edit-group"><h4>${title}</h4>`);
     d[key].forEach((e, i) => {
       out.push(`<div class="fs-edit-row">${inp(`${key}.${i}.text`, e.text, "Statement")}`
@@ -1991,11 +1997,16 @@ async function fsSave(container) {
   st.saving = true;
   fsRender(container);
   try {
-    await st.opts.onSave(draftToEdits(st.draft));
+    let edits = draftToEdits(st.draft);
+    if (st.opts.compact) {
+      const { size, forecast, cagr, drivers, players } = edits;
+      edits = { size, forecast, cagr, drivers, players };
+    }
+    await st.opts.onSave(edits);
     st.editing = false;
     st.draft = null;
   } catch (e) {
-    showError("Market & Reports (save the fact sheet edits)", e);
+    showError(st.opts.errorLabel || "Market & Reports (save the fact sheet edits)", e);
   }
   st.saving = false;
   fsRender(container);
@@ -2021,7 +2032,7 @@ function fsRender(container) {
   const st = container._fs;
   const { fs, opts } = st;
   const kind = opts.kind || "cmi";
-  const label = kind === "competitor" ? "Competitor fact sheet" : "CMI fact sheet";
+  const label = opts.title || (kind === "competitor" ? "Competitor fact sheet" : "CMI fact sheet");
   const tools = !opts.editable ? ""
     : st.editing
       ? `<button type="button" class="btn btn-primary btn-small" data-act="save" ${st.saving ? "disabled" : ""}><i data-lucide="check"></i> ${st.saving ? "Saving…" : "Save changes"}</button>`
@@ -2041,8 +2052,8 @@ function fsRender(container) {
   container.innerHTML = `${warnings}<div class="fs-toolbar"><div class="fs-title">${label}`
     + `${opts.confirmed ? ' <span class="fs-badge fs-badge-ok">confirmed</span>' : ""}</div><div class="fs-tools">${tools}</div></div>${report}`
     + (st.editing
-      ? `<p class="field-hint">${fs && fs.built_by_editor ? "Add the figures and facts you have for this market." : "Change any value, or fill one the report did not give."} What you enter is used exactly as typed (never adjusted) and marked as yours; the agent's reading stays on record.</p>${factSheetEditHtml(st.draft, fs, kind)}`
-      : factSheetViewHtml(fs, kind));
+      ? `<p class="field-hint">${fs && fs.built_by_editor ? "Add the figures and facts you have for this market." : "Change any value, or fill one the report did not give."} What you enter is used exactly as typed (never adjusted) and marked as yours; the agent's reading stays on record.</p>${factSheetEditHtml(st.draft, fs, kind, !!opts.compact)}`
+      : factSheetViewHtml(fs, kind, !!opts.compact));
   iconify();
 }
 
@@ -2140,6 +2151,14 @@ function sectionHeading(key) {
 }
 
 // ---------------------------------------------------------------- Topics step (topics chain only)
+async function saveTopicSheetEdits(edits) {
+  const run = state.run;
+  const data = await apiPost("/reports/confirm", { run_token: run.token, fact_sheet_edits: edits });
+  run.factSheet = data.fact_sheet || run.factSheet;
+  saveRunPointer();
+  render();
+}
+
 async function runTopics(refresh) {
   const run = state.run;
   if (_runBusy() || !run) return;
@@ -2149,6 +2168,9 @@ async function runTopics(refresh) {
   try {
     const T = await apiPost("/topics", { run_token: run.token, refresh: !!refresh });
     run.topics = T;
+    if (T.fact_sheet) run.factSheet = T.fact_sheet;
+    run.factSheetWarnings = T.fact_sheet_warnings || [];
+    if (T.report_mode) run.reportMode = T.report_mode;
     run.topicsConfirmed = true;
     run.stage = "topics_done";
   } catch (e) {
@@ -2261,6 +2283,11 @@ document.getElementById("topics-market-input").addEventListener("keydown", (e) =
 document.getElementById("topics-continue-btn").addEventListener("click", async () => {
   const run = state.run;
   if (_runBusy() || !run || !run.topics || !run.topics.result) return;
+  const fsEl = document.getElementById("topics-factsheet");
+  if (fsEl && fsEl._fs && fsEl._fs.editing) {
+    showError("Step 1 · MSTs", new Error("Save or cancel your edits to the market facts first."));
+    return;
+  }
   run.topicsConfirmed = true;
   run.stage = "topics_done";
   await runEvidence(run.cmiDecision || "cmi");
@@ -2321,8 +2348,12 @@ function renderTopicsPanel() {
     chosenEl.innerHTML = chosen.length
       ? chosen.map((t) => `<div class="topic-card"><div class="topic-head"><div class="topic-head-text"><div class="topic-title">${escapeHtml(t.topic)}</div>${t.analyst_question ? `<p class="topic-question">${escapeHtml(t.analyst_question)}</p>` : ""}</div></div></div>`).join("")
       : `<p class="market-empty">The agent found no market-research topics for this market: the searches people make about it are personal (finding a provider, filing a claim) or about something else. Try a broader or better-known market name.</p>`;
+    const fsBlock = document.getElementById("topics-factsheet-block");
+    fsBlock.hidden = !run.factSheet;
+    if (run.factSheet) renderFactSheet(document.getElementById("topics-factsheet"), run.factSheet, { kind: run.cmiDecision === "none" ? "competitor" : "cmi", editable: true, compact: true, title: "Market facts", warnings: run.factSheetWarnings || [], report: run.cmiDecision === "cmi" ? run.report : null, onSave: saveTopicSheetEdits, errorLabel: "Step 1 · MSTs (save the market facts)" });
   } else {
     chosenEl.innerHTML = "";
+    document.getElementById("topics-factsheet-block").hidden = true;
   }
   document.getElementById("topics-continue").hidden = !(run && ["topics_ready", "topics_done"].includes(run.stage));
 }
@@ -2427,10 +2458,16 @@ function renderEvidencePanel() {
   // Market-first chain (restructure plan §3.11): the built fact sheet — with gaps highlighted and
   // the source of every figure — and the most-searched questions. The old chain never sends these
   // keys, so both blocks stay hidden on an old run.
-  // With no CMI report (the editor chose to go on without one) the sheet is an empty placeholder: there is nothing to show.
-  const factSheet = state.run.cmiDecision === "none" ? null : state.run.factSheet;
-  document.getElementById("step2-factsheet-block").hidden = !factSheet;
-  if (factSheet) renderFactSheet(document.getElementById("step2-factsheet"), factSheet, { kind: state.run.activeKind || "cmi", editable: false, report });
+  if (state.run.chain_mode === "topics") {
+    const fsT = state.run.factSheet;
+    const hasFact = !!fsT && ["size", "forecast", "cagr"].some((k) => fsT[k] && fsT[k].value) || !!fsT && (!!(fsT.drivers || []).length || !!(fsT.players || []).length);
+    document.getElementById("step2-factsheet-block").hidden = !hasFact;
+    if (hasFact) renderFactSheet(document.getElementById("step2-factsheet"), fsT, { kind: state.run.cmiDecision === "none" ? "competitor" : "cmi", editable: false, compact: true, title: "Market facts", report: state.run.cmiDecision === "cmi" ? report : null });
+  } else {
+    const factSheet = state.run.cmiDecision === "none" ? null : state.run.factSheet;
+    document.getElementById("step2-factsheet-block").hidden = !factSheet;
+    if (factSheet) renderFactSheet(document.getElementById("step2-factsheet"), factSheet, { kind: state.run.activeKind || "cmi", editable: false, report });
+  }
 
   // How the keywords were found: the real phrases people type, and the keyword forms in the order they will be offered to the planner.
   const kw = (state.run.demand && state.run.demand.keyword_research) || null;

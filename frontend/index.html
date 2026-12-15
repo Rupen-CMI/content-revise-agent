@@ -348,6 +348,13 @@
       <div id="topics-chosen" hidden>
         <p class="kv-label topics-chosen-label">Topics the agent chose for this article</p>
         <div id="topics-chosen-list"></div>
+        <div class="content-card topics-factsheet-card" id="topics-factsheet-block" hidden>
+          <div class="kv-block kv-block-last">
+            <span class="kv-label">Market facts for the market paragraph</span>
+            <p class="field-hint">The market size, forecast, growth rate, drivers and key players the post takes from the report. Check them and press Edit to change any value before you continue. What you type is used exactly as entered.</p>
+            <div class="factsheet-panel" id="topics-factsheet"></div>
+          </div>
+        </div>
         <div class="topics-actions" id="topics-continue"><button class="btn btn-primary" id="topics-continue-btn" type="button"><i data-lucide="arrow-right"></i> <span>Continue to Step 2 &middot; Evidence for MSTs</span></button></div>
       </div>
     </section>
@@ -380,7 +387,7 @@
         <div class="content-card" id="step2-factsheet-block" hidden>
           <div class="kv-block kv-block-last">
             <span class="kv-label">Confirmed fact sheet</span>
-            <p class="field-hint">The facts you confirmed in Market &amp; Reports. The evidence search below was driven by them. A figure that stays a gap is never stated anywhere in the article.</p>
+            <p class="field-hint">The market facts confirmed in Step 1. They feed the market paragraph only; a figure left empty is never stated in the article.</p>
             <div class="factsheet-panel" id="step2-factsheet"></div>
           </div>
         </div>

@@ -1,10 +1,10 @@
 """Topic-gap engine: mined topics -> coverage by CMI and rival report pages -> gap topics and recommendations."""
 import config
 import reports
-from topic_gap import coverage, mining, rivals
+from topic_gap import coverage, market_sheet, mining, rivals
 
 
-def run_topics(market, context, cmi_report, logger, refresh=False, rival_mode=None) -> dict:
+def run_topics(market, context, cmi_report, logger, refresh=False, rival_mode=None, sheet_exclude_hosts=()) -> dict:
     segments_text = None
     if cmi_report is not None:
         segments_text = "; ".join(cmi_report.segment_terms) or reports.coverage(
@@ -26,6 +26,14 @@ def run_topics(market, context, cmi_report, logger, refresh=False, rival_mode=No
         market, topics, pages, logger,
         cache_path=mining.CACHE / mining.slugify(mined["core"]) / "coverage_cache.json")
     coverage.decide(topics, results)
+    market_sheet_fs = None
+    if cmi_report is None:
+        # No CMI report: the market paragraph's figures come from the rival pages just judged to be about this market.
+        relations = {r["url"]: r.get("relation") for r in results}
+        try:
+            market_sheet_fs = market_sheet.build(market, rival_pages, relations, logger, exclude_hosts=sheet_exclude_hosts)
+        except Exception:
+            logger.warning("[topic_gap] the market sheet could not be built", exc_info=True)
     screened = [{"id": f"s{i}", **t, "status": "screened_out", "recommended": False, "coverage_level": None}
                 for i, t in enumerate(mined["screened_out"], 1)]
     return {
@@ -40,6 +48,7 @@ def run_topics(market, context, cmi_report, logger, refresh=False, rival_mode=No
         "queries_research": sum(1 for p in mined["phrases"] if p.get("kind") == "research"),
         "pick": default_pick(topics),
         "scope": mined.get("scope"),
+        "market_sheet": market_sheet_fs,
     }
 
 
