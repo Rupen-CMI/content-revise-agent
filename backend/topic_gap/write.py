@@ -1,4 +1,4 @@
-"""Topic-mode writer: one call writes the whole post (title, opening, market snapshot, one section per picked topic, key players, conclusion, FAQ) from per-topic evidence; the CMI report facts feed only the market snapshot."""
+"""Topic-mode writer: one call writes the whole post (title, opening, market snapshot, one section per picked topic, conclusion, FAQ) from per-topic evidence; the CMI report facts feed only the market snapshot."""
 from __future__ import annotations
 
 import logging
@@ -116,13 +116,6 @@ def topic_range(n_facts: int) -> tuple[int, int]:
     return 220, 300
 
 
-def players_range(n_news: int) -> tuple[int, int]:
-    """Word range of the key players block: the company list alone, plus room for each key-player news fact (capped at 120-160)."""
-    if n_news <= 0:
-        return 20, 50
-    return min(120, 20 + 35 * n_news), min(160, 50 + 40 * n_news)
-
-
 def _fact_weight(items: list[dict], tid: str) -> int:
     """Facts of one topic as the length rule counts them: direct facts whole, background facts half (rounded down)."""
     own = [i for i in items if i.get("topic") == tid]
@@ -133,14 +126,11 @@ def _fact_weight(items: list[dict], tid: str) -> int:
 def body_total(inp, topics) -> tuple[int, int]:
     """Total body word range: the sum of the blocks the post actually has."""
     items = list(inp.items.values())
-    has_snapshot, has_players = _blocks(inp)
+    has_snapshot = _has_snapshot(inp)
     lo, hi = 80, 150
     if has_snapshot:
         backed = any(i.get("topic") == "why" and (i.get("reason") or "reason" not in i) for i in items)
         a, b = (150, 190) if backed else (100, 130)
-        lo, hi = lo + a, hi + b
-    if has_players:
-        a, b = players_range(_fact_weight(items, "kp"))
         lo, hi = lo + a, hi + b
     lo, hi = lo + 80, hi + 120
     for t in topics:
@@ -149,12 +139,9 @@ def body_total(inp, topics) -> tuple[int, int]:
     return lo, hi
 
 
-def _blocks(inp) -> tuple[bool, bool]:
-    """(has_snapshot, has_players): whether the post has a CMI-report snapshot block and a key players block (the latter is fed by the report's key-player list and any key-player news, never by the snapshot facts)."""
-    items = list(inp.items.values())
-    has_snapshot = any("report_context" in (i.get("sections") or ()) and i.get("kind") != "players" for i in items)
-    has_players = any(i.get("topic") == "kp" or i.get("kind") == "players" for i in items)
-    return has_snapshot, has_players
+def _has_snapshot(inp) -> bool:
+    """Whether the post has a market snapshot block (it has report facts)."""
+    return any("report_context" in (i.get("sections") or ()) for i in inp.items.values())
 
 
 def build_prompt(market_name, report, inp, topics, sponsor, today=None, growth=None) -> str:
@@ -171,13 +158,10 @@ def build_prompt(market_name, report, inp, topics, sponsor, today=None, growth=N
                      "'CMI's report', 'the report', 'the research' or 'according to a report' (state each fact plainly, as the market's "
                      "own fact), and name no research firm.")
     items = list(inp.items.values())
-    report_facts = [i for i in items if "report_context" in (i.get("sections") or ()) and not i.get("historical")
-                    and i.get("kind") != "players"]
-    kp_news = [i for i in items if i.get("topic") == "kp"]
-    kp_facts = [i for i in items if i.get("kind") == "players"] + kp_news
+    report_facts = [i for i in items if "report_context" in (i.get("sections") or ()) and not i.get("historical")]
     growth_facts = [i for i in items if i.get("topic") == "why"]
     labels = list((growth or {}).get("reasons") or [])
-    has_snapshot, has_players = _blocks(inp)
+    has_snapshot = _has_snapshot(inp)
     credit = "credited to CMI" if linked else "stated plainly, with no report, firm or source named"
     facts_label = "CMI report facts" if linked else "Market facts"
     facts_ref = "the CMI report facts" if linked else "the market facts"
@@ -211,19 +195,6 @@ def build_prompt(market_name, report, inp, topics, sponsor, today=None, growth=N
                       if has_snapshot else f"{facts_label}: none (this post states no market size, forecast or growth figure).")
     mode = writer.sponsor_mode(sponsor.text)
     lo, hi = body_total(inp, topics)
-    kp_lo, kp_hi = players_range(_fact_weight(items, "kp"))
-    if has_players and kp_news:
-        layout_kp = (f"5. key_players: {{\"heading\", \"paragraphs\", \"facts\"}}, {kp_lo}-{kp_hi} words: name the market's leading companies from the key-player list, "
-                     + credit + ", then two or three of them in prose (no bullet list) through their key-player news facts only."
-                     " Say nothing about the companies beyond the list and those facts: no comments on what the list or the facts mean.")
-    elif has_players:
-        layout_kp = ("5. key_players: {\"heading\", \"paragraphs\", \"facts\"}, one or two sentences in one paragraph: name the market's leading companies from the key-player list, "
-                     + credit + ". Say nothing else about the companies or the group: no products, moves, shares, rankings or comments on what the list means.")
-    else:
-        layout_kp = "5. key_players: null. No key-player list or news names the market's companies for this post, so it has no key players block and names no company as a market leader."
-    shape_kp = ('  "key_players": {"heading": "<heading>", "paragraphs": ["<paragraph>", "..."], "facts": ["<fact ids>"]},'
-                if has_players else '  "key_players": null,')
-    facts_kp = f"Key-player facts (key players block):\n{_fact_block(kp_facts)}\n\n" if has_players else ""
 
     topic_blocks = []
     lt_by_topic = {lt.get("topic"): lt["keyword"] for lt in getattr(inp, "longtails", []) or []}
@@ -247,7 +218,7 @@ def build_prompt(market_name, report, inp, topics, sponsor, today=None, growth=N
     tmpl_topics = ",\n    ".join(
         f'{{"id": "{i}", "heading": "<heading>", "paragraphs": ["<paragraph>", "..."], "facts": ["<fact ids>"]}}' for i in ids)
 
-    rules = prompt_rules.render(skip=("primary", "keyword_topic", "keyword_slot", "keyword_scope", "length", "figures", "analysis"))
+    rules = prompt_rules.render(skip=("primary", "keyword_topic", "keyword_slot", "keyword_scope", "length", "figures", "analysis", "kp_names", "kp_repeat"))
     return f"""Today's date is {today or date.today().isoformat()}.
 
 TASK
@@ -261,9 +232,8 @@ LAYOUT (in this order), returned as JSON
 {client_block}
 3. {layout_snapshot}
 4. topics: one object per picked topic, in the given order: {{"id", "heading", "paragraphs", "facts"}}, each as long as the length its topic block gives. The heading answers the reader's search: for about half of the topic headings (at least one) use a question as people search it; the others a short topic phrase. The section answers the analyst question with one claim, stated in its first two sentences and no more strongly than the topic's facts show. The rest of the section states the facts behind that claim, each as the event, figure or action itself and no further than its "shows" note, in the order that builds the case. Where facts differ in place, scale or date, keep them apart rather than adding them up into one trend. After the facts, the section may give CMI's reading of what they mean for the market in one or two sentences, worded as an inference. Write it from the market's side, never as a buyer's guide: never explain how a product or service works and never advise a single buyer. Use only that topic's facts; {facts_ref} belong to the snapshot alone.
-{layout_kp}
-6. conclusion: {{"heading", "paragraphs"}}, 80-120 words, no digits, restates no figure, its last sentence is a CMI analyst view.
-7. faq_questions: one question per picked topic, in the topic order. Each asks what a reader of market research wants to know about that topic in this market: the demand or spending it creates and how fast that is changing, who buys and why, which companies lead or compete, how prices are moving, what regulation or technology is changing, or the outlook. Never how something works, how to do something, or what one buyer or provider does or should do. Word it the way people type a question into Google: plain words, no jargon or acronyms the public would not use, 6 to 14 words, naming the topic's subject, ending with a question mark. No two questions ask the same thing, none repeats a topic heading word for word, and the post you write must answer each one with its facts. Write the questions only, no answers.
+5. conclusion: {{"heading", "paragraphs"}}, 80-120 words, no digits, restates no figure, its last sentence is a CMI analyst view.
+6. faq_questions: one question per picked topic, in the topic order. Each asks what a reader of market research wants to know about that topic in this market: the demand or spending it creates and how fast that is changing, who buys and why, which companies lead or compete, how prices are moving, what regulation or technology is changing, or the outlook. Never how something works, how to do something, or what one buyer or provider does or should do. Word it the way people type a question into Google: plain words, no jargon or acronyms the public would not use, 6 to 14 words, naming the topic's subject, ending with a question mark. No two questions ask the same thing, none repeats a topic heading word for word, and the post you write must answer each one with its facts. Write the questions only, no answers.
 "facts" lists the ids of the facts each block used. Total body: {lo}-{hi} words.
 
 OUTPUT SHAPE
@@ -275,7 +245,6 @@ OUTPUT SHAPE
   "topics": [
     {tmpl_topics}
   ],
-{shape_kp}
   "conclusion": {{"heading": "<heading>", "paragraphs": ["<paragraph>", "..."]}},
   "faq_questions": ["<question>", "..."]
 }}
@@ -283,7 +252,7 @@ OUTPUT SHAPE
 FACTS
 {facts_snapshot}
 
-{facts_kp}TOPICS
+TOPICS
 {chr(10).join(chr(10) + b for b in topic_blocks).lstrip()}
 
 {rules}
@@ -338,7 +307,7 @@ def retitle(title: str, basis: list, market_name: str, inp, topics: list[dict], 
 
 def run_write(market_name, report, inp, topics, sponsor, logger, growth=None, article_text: str = "") -> dict:
     prompt = build_prompt(market_name, report, inp, topics, sponsor, growth=growth)
-    has_snapshot, has_players = _blocks(inp)
+    has_snapshot = _has_snapshot(inp)
     written = llm.chat_json(WRITE_TOPIC_SYSTEM, prompt, temperature=0.3, call_name="write_topics", logger=logger,
                             max_tokens=60000 if config.WRITE_REASONING_EFFORT else 9000,
                             reasoning_effort=config.WRITE_REASONING_EFFORT)
@@ -366,12 +335,6 @@ def run_write(market_name, report, inp, topics, sponsor, logger, growth=None, ar
     for t in topics:
         b = by_id.get(str(t["id"])) or {}
         add(str(t["id"]), b.get("heading"), ["topic", t["id"]], _paras(b), b.get("facts"))
-    kp = written.get("key_players")
-    kp = kp if isinstance(kp, dict) else {}
-    if not has_players:
-        logger.info("[write_topics] no key players block (no key-player list or news)")
-    else:
-        add("key_players", kp.get("heading"), ["key_players"], _paras(kp), kp.get("facts"))
     con = written.get("conclusion")
     con = con if isinstance(con, dict) else {}
     add("conclusion", con.get("heading"), ["conclusion"], _paras(con))
@@ -400,7 +363,7 @@ def run_write(market_name, report, inp, topics, sponsor, logger, growth=None, ar
     sections = verify.fix_expansions(sections, src, logger)
     sections = verify.verify_post(sections, inp, article_text, logger)
 
-    raw_q =written.get("faq_questions") or []
+    raw_q = written.get("faq_questions") or []
     kept: list[str] = []
     seen: set[str] = set()
     for q in raw_q if isinstance(raw_q, list) else []:

@@ -1856,12 +1856,14 @@ function factSheetViewHtml(fs, kind, compact = false) {
     block(title);
   }
 
-  if ((fs.players || []).length) {
-    rows.push(row("Players", `<strong>${escapeHtml(fs.players.join(", "))}</strong>${fs.agent_players ? agent(fs.agent_players.join(", ")) : ""}`, "", base));
-  } else {
-    rows.push(gapRow("Key players"));
+  if (!compact) {
+    if ((fs.players || []).length) {
+      rows.push(row("Players", `<strong>${escapeHtml(fs.players.join(", "))}</strong>${fs.agent_players ? agent(fs.agent_players.join(", ")) : ""}`, "", base));
+    } else {
+      rows.push(gapRow("Key players"));
+    }
+    block("Key players");
   }
-  block("Key players");
 
   const removed = (fs.editor_removed || []).map((r) => `<li>${escapeHtml(r.text)} <span class="option-caption">(${escapeHtml(r.kind)})</span></li>`).join("");
   return `<div class="fs-tables">${blocks.join("")}</div>`
@@ -1955,10 +1957,12 @@ function factSheetEditHtml(d, fs, kind, compact = false) {
     if (!d[key].length) out.push(`<p class="fs-note">${fsGap(fs)}</p>`);
     out.push(`<div class="btn-row">${btn("add-item", "Add one", `data-key="${key}"`)}</div></section>`);
   }
-  out.push(`<section class="fs-edit-group"><h4>Key players</h4>`);
-  d.players.forEach((name, i) => out.push(`<div class="fs-edit-row">${inp(`players.${i}`, name, "Company")}${x("remove-player", `data-i="${i}"`)}</div>`));
-  if (!d.players.length) out.push(`<p class="fs-note">${fsGap(fs)}</p>`);
-  out.push(`<div class="btn-row">${btn("add-player", "Add a company")}</div></section>`);
+  if (!compact) {
+    out.push(`<section class="fs-edit-group"><h4>Key players</h4>`);
+    d.players.forEach((name, i) => out.push(`<div class="fs-edit-row">${inp(`players.${i}`, name, "Company")}${x("remove-player", `data-i="${i}"`)}</div>`));
+    if (!d.players.length) out.push(`<p class="fs-note">${fsGap(fs)}</p>`);
+    out.push(`<div class="btn-row">${btn("add-player", "Add a company")}</div></section>`);
+  }
   return `<div class="fs-edit">${out.join("")}</div>`;
 }
 
@@ -1999,8 +2003,8 @@ async function fsSave(container) {
   try {
     let edits = draftToEdits(st.draft);
     if (st.opts.compact) {
-      const { size, forecast, cagr, drivers, players } = edits;
-      edits = { size, forecast, cagr, drivers, players };
+      const { size, forecast, cagr, drivers } = edits;
+      edits = { size, forecast, cagr, drivers };
     }
     await st.opts.onSave(edits);
     st.editing = false;
@@ -2460,7 +2464,7 @@ function renderEvidencePanel() {
   // keys, so both blocks stay hidden on an old run.
   if (state.run.chain_mode === "topics") {
     const fsT = state.run.factSheet;
-    const hasFact = !!fsT && ["size", "forecast", "cagr"].some((k) => fsT[k] && fsT[k].value) || !!fsT && (!!(fsT.drivers || []).length || !!(fsT.players || []).length);
+    const hasFact = !!fsT && ["size", "forecast", "cagr"].some((k) => fsT[k] && fsT[k].value) || !!fsT && (!!(fsT.drivers || []).length);
     document.getElementById("step2-factsheet-block").hidden = !hasFact;
     if (hasFact) renderFactSheet(document.getElementById("step2-factsheet"), fsT, { kind: state.run.cmiDecision === "none" ? "competitor" : "cmi", editable: false, compact: true, title: "Market facts", report: state.run.cmiDecision === "cmi" ? report : null });
   } else {

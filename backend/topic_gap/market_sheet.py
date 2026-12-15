@@ -1,4 +1,4 @@
-"""Builds the run's short market fact sheet (size, forecast, growth rate, a few drivers, key players) from rival report pages the topic step already fetched, with no new search unless none of them states a figure."""
+"""Builds the run's short market fact sheet (size, forecast, growth rate, a few drivers) from rival report pages the topic step already fetched, with no new search unless none of them states a figure."""
 import logging
 import re
 from datetime import date
@@ -28,18 +28,17 @@ def select_pages(rival_pages: list[dict], relations: dict[str, str], limit: int 
     return kept[:n]
 
 
-def reduce_sheet(fs: dict, drivers: int | None = None, players: int | None = None) -> dict:
+def reduce_sheet(fs: dict, drivers: int | None = None) -> dict:
     """Cut a fact sheet IN PLACE down to what the post uses from a report: size, forecast, growth rate, the first `drivers`
-    drivers (config.TOPIC_SHEET_DRIVERS) and the first `players` key players (config.TOPIC_SHEET_PLAYERS). Segments, regions,
-    U.S. facts, opportunities and segment drivers are dropped, and so are their variance audit rows. Returns fs."""
+    drivers (config.TOPIC_SHEET_DRIVERS). Segments, regions,
+    U.S. facts, opportunities, segment drivers and key players are dropped, and so are their variance audit rows. Returns fs."""
     n = config.TOPIC_SHEET_DRIVERS if drivers is None else drivers
-    m = config.TOPIC_SHEET_PLAYERS if players is None else players
     fs["segments"] = []
     fs["regions"] = {"leader": None, "fastest": None}
     for k in ("us", "opportunities", "segment_drivers"):
         fs[k] = []
     fs["drivers"] = [{**e, "id": f"fs.drivers.{i}"} for i, e in enumerate((fs.get("drivers") or [])[:n])]
-    fs["players"] = list(fs.get("players") or [])[:m]
+    fs["players"] = []
     fs["variance"] = [r for r in fs.get("variance") or [] if r.get("field") in facts.HEADLINE_KEYS]
     fs["gaps"] = facts.headline_gaps(fs)
     return fs
@@ -76,5 +75,5 @@ def build(market: str, rival_pages: list[dict], relations: dict[str, str], logge
     elif fs.get("sources") and not filled:
         warnings.insert(0, "These figures come from competitor reports and were adjusted by 3-5%. They are written without naming any firm. Verify them before continuing.")
     fs["warnings"] = warnings
-    logger.info(f"[market-sheet] {market}: gaps {fs['gaps'] or 'none'}, {len(fs['drivers'])} driver(s), {len(fs['players'])} player(s), sources {[s.get('url') for s in fs.get('sources') or []]}")
+    logger.info(f"[market-sheet] {market}: gaps {fs['gaps'] or 'none'}, {len(fs['drivers'])} driver(s), sources {[s.get('url') for s in fs.get('sources') or []]}")
     return fs

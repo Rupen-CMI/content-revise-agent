@@ -34,19 +34,6 @@ def topic_queries(topic: dict, core: str) -> list[dict]:
     return out
 
 
-def players_topic(fact_sheet: dict, core: str) -> dict | None:
-    names = []
-    for p in fact_sheet.get("players") or []:
-        name = p.get("name") if isinstance(p, dict) else p
-        if name and str(name).strip():
-            names.append(str(name).strip())
-    if not names:
-        return None
-    return {"id": "kp", "topic": "Key players",
-            "analyst_question": f"What recent moves have leading {core} companies made?",
-            "phrases": [f"{n} {core}" for n in names[:3]]}
-
-
 GROWTH_SYSTEM = "You choose which of a market report's growth reasons best explain the market's growth, for a market research blog. Respond with JSON only."
 
 GROWTH_USER = """Market: {core}
@@ -125,19 +112,16 @@ def _queries_for(topic: dict, core: str) -> list[dict]:
     return topic_queries(topic, core)
 
 
-def _topics_with_players(topics: list[dict], fact_sheet: dict, core: str, growth: dict | None = None) -> list[dict]:
+def _topics_with_growth(topics: list[dict], growth: dict | None = None) -> list[dict]:
     topics = list(topics)
-    kp = players_topic(fact_sheet, core)
-    if kp is not None and not any(t["id"] == "kp" for t in topics):
-        topics.append(kp)
     if isinstance(growth, dict) and not any(t["id"] == "why" for t in topics):
         topics.append(growth)
     return topics
 
 
-def collect(topics: list[dict], fact_sheet: dict, core: str, logger: logging.Logger,
-            growth: dict | None = None, scope=None, market=None, with_players: bool = True) -> dict[str, list]:
-    all_topics = _topics_with_players(topics, fact_sheet, core, growth) if with_players else list(topics)
+def collect(topics: list[dict], core: str, logger: logging.Logger,
+            growth: dict | None = None, scope=None, market=None) -> dict[str, list]:
+    all_topics = _topics_with_growth(topics, growth)
     block = mining._market_block(market or core, scope)
 
     def run(topic: dict) -> tuple[str, list]:
@@ -454,6 +438,8 @@ def build_inputs(market_name: str, fact_sheet: dict, items: list[dict], clients=
     kw = keywords.plan(topics, items, market_name)
     allitems: dict[str, dict] = {}
     for f in facts.flatten_fact_sheet(fact_sheet):
+        if f.get("kind") == "players":
+            continue  # topic posts take only market figures and drivers, never a company list
         allitems[f["id"]] = {**f, "tags": [], "detail": "", "sections": {"report_context"}}
     for e in items:
         allitems[e["id"]] = e

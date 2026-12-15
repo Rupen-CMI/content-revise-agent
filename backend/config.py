@@ -118,10 +118,9 @@ TOPIC_MIN_KEPT = int(os.getenv("TOPIC_MIN_KEPT", "5"))
 TOPIC_RIVAL_MIN_PAGES = int(os.getenv("TOPIC_RIVAL_MIN_PAGES", "3"))   # fewer rival pages than this -> also search sub-markets
 TOPIC_SUB_MARKETS_MAX = int(os.getenv("TOPIC_SUB_MARKETS_MAX", "3"))
 # The market fact sheet of a run with no CMI report, read from the rival report pages the topic step fetched: at most
-# TOPIC_SHEET_PAGES pages are read (one LLM call each), and the sheet keeps at most TOPIC_SHEET_DRIVERS drivers and TOPIC_SHEET_PLAYERS players.
+# TOPIC_SHEET_PAGES pages are read (one LLM call each), and the sheet keeps at most TOPIC_SHEET_DRIVERS drivers.
 TOPIC_SHEET_PAGES = int(os.getenv("TOPIC_SHEET_PAGES", "4"))
 TOPIC_SHEET_DRIVERS = int(os.getenv("TOPIC_SHEET_DRIVERS", "3"))
-TOPIC_SHEET_PLAYERS = int(os.getenv("TOPIC_SHEET_PLAYERS", "10"))
 # Thinking for the topic engine's query labelling and topic grouping calls ("" = off). DeepSeek treats any effort value as
 # thinking on (temperature is then ignored). Note: the deployed proxy's allow-list must accept this field for client builds.
 TOPIC_REASONING_EFFORT = os.getenv("TOPIC_REASONING_EFFORT", "high").strip().lower()

@@ -1515,7 +1515,7 @@ def _step2_topics(run: RunState) -> dict:
         with timer.stage("Growth reasons"):
             growth = topic_evidence.growth_topic(run.fact_sheet, core, run.logger)
         with timer.stage("Topic web search"):
-            hits_by = topic_evidence.collect(picked, run.fact_sheet, core, run.logger, growth=growth,
+            hits_by = topic_evidence.collect(picked, core, run.logger, growth=growth,
                                                 scope=run.topic_state["result"].get("scope"), market=run.report.name)
     except (PipelineError, LLMError, LiveFetchError) as e:
         raise _pipeline_failure(run.logger, "Evidence step", e)
@@ -1593,8 +1593,7 @@ def _step3_topics(run: RunState, *, new_ids: set[str] | None = None) -> dict:
         raise HTTPException(400, "run the evidence step first")
     run.logger.info("STEP 3 (topic chain)")
     try:
-        all_topics = topic_evidence._topics_with_players(run.topic_state["picked"], run.fact_sheet, run.topic_state["result"]["core"],
-                                                        growth=run.topic_state.get("growth"))
+        all_topics = topic_evidence._topics_with_growth(run.topic_state["picked"], growth=run.topic_state.get("growth"))
         def _select(topics):
             return topic_evidence.select(topics, run.topic_state["hits"], run.report.name, run.logger,
                                          scope=run.topic_state["result"].get("scope"),
@@ -2258,9 +2257,9 @@ def topics_replace(req: TopicReplaceRequest) -> dict:
     new = [t for t in result["topics"] if t["id"] in ids]
     run.logger.info(f"BACKUP TOPICS: searching {ids}")
     try:
-        hits = topic_evidence.collect(new, run.fact_sheet, result["core"], run.logger,
+        hits = topic_evidence.collect(new, result["core"], run.logger,
                                       growth=run.topic_state.get("growth"), scope=result.get("scope"),
-                                      market=run.report.name, with_players=False)
+                                      market=run.report.name)
     except (PipelineError, LLMError, LiveFetchError) as e:
         raise _pipeline_failure(run.logger, "Backup topic search", e)
     run.topic_state["hits"].update(hits)

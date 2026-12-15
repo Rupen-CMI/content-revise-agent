@@ -632,7 +632,7 @@ Negative topics:
 - "how_to": the phrases ask how to carry out the work or operate a tool, ask for a basic definition, or ask how two terms or categories differ, and the answer would be instructions, a glossary entry or a definition with nothing about the market's demand, players, prices or direction.
 - "brand_support": the phrases are a customer's or user's lookup for one named company: its login, contact details, account, customer service, product manual, or complaints about it. A named company's business performance, strategy, share, deals or competitive position is not this verdict; that is "keep".
 - "duplicate": the topic asks the same underlying question as another topic in the list, even when it is worded differently or narrowed to a different provider type, product variant or channel. Give the number of the topic it duplicates in the note; the topic with the higher demand-bearing phrases stays "keep".
-- "fixed_section": every post on this market already answers the topic's question in its fixed parts, so a topic section would repeat them. The fixed parts are a market snapshot (the market's overall size, forecast and growth rate) and a key-players section (which companies lead the market, hold share, or provide its product or service, in the market as a whole or in any region, segment or provider type). A question about one specific business matter of those companies, such as their prices, deals, investment, technology or capacity, is not this verdict.
+- "fixed_section": every post on this market already answers the topic's question in its fixed part, so a topic section would repeat them. The fixed part is a market snapshot (the market's overall size, forecast and growth rate).
 
 Rules:
 - Every topic number must appear exactly once.

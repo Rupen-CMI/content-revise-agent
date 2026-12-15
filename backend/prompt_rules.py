@@ -59,16 +59,19 @@ _RULES: dict[str, tuple[str, str, str]] = {
         "shapes. Never reuse a run of 8 or more consecutive words from a fact, the report or the guest article; names, figures and "
         "category lists do not count toward that run. A fact written as a full statement (a driver, an opportunity, a company note) is "
         "research wording: restate its meaning in new words and keep only its figures and names. A figure stated \"exactly\" means its "
-        "figure, unit, year and scope are unchanged, never that its sentence is copied. Name at most six companies in any section "
-        "except key_players, chosen for relevance and ordered your own way.")),
+        "figure, unit, year and scope are unchanged, never that its sentence is copied. Name at most six companies in any section, "
+        "chosen for relevance and ordered your own way.")),
+    "kp_names": ("FACTS AND SOURCES", "COPY POLICY", (
+        "The key_players section is the exception to the six-company limit: it names every listed company.")),
 
     # ---- NO REPEATS
     "no_repeats": ("NO REPEATS", "NO-REPEAT POLICY", (
         "State each listed fact once in the whole post, in the section that lists it. Later sections may point back in a few words "
         "and add new reasoning, without restating the figure, name or finding. A figure appears once in "
-        "the whole post, the conclusion included. The sub-segment analysis adds what the segmentation list does not say. Exception: the "
-        "key_players section names every listed company, including companies whose development another section told (name only, never "
-        "the development again).")),
+        "the whole post, the conclusion included. The sub-segment analysis adds what the segmentation list does not say.")),
+    "kp_repeat": ("NO REPEATS", "NO-REPEAT POLICY", (
+        "Exception: the key_players section names every listed company, including companies whose development another section told "
+        "(name only, never the development again).")),
     "phrase_once": ("NO REPEATS", "Signature phrases", (
         "Never open two sentences in the post with the same words.")),
 
