@@ -47,8 +47,8 @@ def is_stale(phrase):
     return False
 
 
-INTEL = ("market_demand", "competition_channels", "customers", "trade_pricing",
-         "strategy_expansion")
+INTEL = ("industry_change", "competitive_moves", "supply_chain", "channels", "customers",
+         "pricing_trade", "market_access")
 
 STANDARD = (
     "- the market's size, value or volume, past and forecast, and its growth rate;\n"
@@ -58,11 +58,14 @@ STANDARD = (
 )
 
 PILLARS = (
-    "- market_demand: specific causes that raise or cut demand; new uses and new buyer groups; switching from or to alternatives; new technologies and how fast buyers adopt them; how well products perform, last and pay back for buyers; the industry's value chain and rules.\n"
-    "- competition_channels: how the companies in the market compete: their strengths, positioning, strategies, launches, deals, new entrants and exits; and the suppliers, partners, distributors and resellers that bring the product to buyers, with their roles and margins.\n"
-    "- customers: the market's buyers as a group: who they are, what they need, how they choose suppliers, who decides purchases, how satisfied they are, which needs go unmet and how they see the brands.\n"
-    "- trade_pricing: imports and exports and where supply comes from; tariffs and trade rules; price levels and trends; costs and margins; how businesses buy; supply risks; gaps between supply and demand.\n"
-    "- strategy_expansion: how companies enter, launch, position and price in the market; the approvals, certifications, listings or reimbursement needed to sell; expansion into new countries; environmental, social and governance expectations; growth plans.\n"
+    "- industry_change: specific forces that change this market: new technologies and how fast buyers adopt them; new uses and new buyer groups; buyers switching from or to alternatives; how well products perform, last and pay back for buyers; new or changing rules and standards and what they do to the market; shifts in the value chain; environmental, social and governance pressures.\n"
+    "- competitive_moves: how the companies in the market compete: their strengths, positioning and strategies; launches; partnerships, mergers and acquisitions; investment and funding; new entrants and exits.\n"
+    "- supply_chain: where the product's supply comes from: manufacturers and contract makers, raw materials and components, sourcing countries, production capacity, supply risks and gaps between supply and demand.\n"
+    "- channels: how the product reaches buyers: distributors, wholesalers, agents, retailers, online and direct sales; how these channels are changing; their roles and margins.\n"
+    "- customers: the market's buyers as a group: who they are, what they need, how they choose and buy (including procurement, contracts and tenders), who decides, how satisfied they are, which needs go unmet and how they see the brands.\n"
+    "- pricing_trade: price levels and trends across the market; production costs and producers' margins; imports and exports; tariffs and trade rules.\n"
+    "- market_access: what a company needs to enter or sell in this market or in a new country: approvals, certifications, listings or reimbursement; entry routes and expansion into new countries.\n"
+    "Each subject above belongs to one need only. When something touches two needs, its need is the one its main question is about.\n"
 )
 
 ANGLES = ("pricing_costs", "adoption", "effectiveness_roi", "regulation", "technology_shift",
@@ -74,7 +77,7 @@ STANDARD_RE = re.compile(r"\b(size|forecast|cagr|growth rate|market value|market
 KINDS = ("research", "report_standard", "no_value", "noise")
 
 LABEL_SYSTEM = (
-    "You are an excellent market research and intelligence expert. Your task is to sort search phrases about one market for a market research and intelligence firm. Keep the phrases that ask something every report on this market does not already answer, and whose answer serves one of the five needs our firm serves:\n"
+    "You are an excellent market research and intelligence expert. Your task is to sort search phrases about one market for a market research and intelligence firm. Keep the phrases that ask something every report on this market does not already answer, and whose answer serves one of the seven needs our firm serves:\n"
     + PILLARS +
     "\n"
     "Standard report content, which every report on this market already gives:\n"
@@ -83,7 +86,7 @@ LABEL_SYSTEM = (
     "Input: the market, the blog it is for, and lines \"#id | rung | phrase\". Rung 1 is the market itself; rung 2 is its broader category or one of its segments; rung 3 a comparison with an alternative.\n"
     "\n"
     "Judge what the phrase asks and whose decision its answer helps. Give each phrase one kind:\n"
-    "- \"research\": the phrase asks a specific question about the market as a business that the standard report content does not answer, and its answer serves one of the five needs above. It would help a company that sells into, buys from, supplies, invests in or competes in this market make a decision. A rung 2 or 3 phrase counts only if its answer plainly bears on this market.\n"
+    "- \"research\": the phrase asks a specific question about the market as a business that the standard report content does not answer, and its answer serves one of the seven needs above. It would help a company that sells into, buys from, supplies, invests in or competes in this market make a decision. A rung 2 or 3 phrase counts only if its answer plainly bears on this market.\n"
     "- \"report_standard\": it asks only for standard report content.\n"
     "- \"no_value\": the answer only helps one person with their own task, tool, job, course or single purchase; it looks for providers to choose from (lists of providers, a named company's competitors or alternatives, similar sites, ratings or comparisons of providers); it only asks what a term means, how two terms differ or what kinds of the product exist; or it looks up a classification code or form.\n"
     "- \"noise\": the words mean something else, it looks up a place, or it looks up one named company or its product: the product itself, its price, login, contact details, account, customer service, manual or complaints.\n"
@@ -118,7 +121,7 @@ LLM_WORKERS = 4
 GROUP_SYSTEM = (
     "You group search phrases about a market into research topics for a market research firm's blog. Every phrase is already judged worth researching.\n"
     "\n"
-    "The five needs our firm serves:\n"
+    "The seven needs our firm serves:\n"
     + PILLARS +
     "\n"
     "Standard report content, which every report on this market already gives:\n"
@@ -127,10 +130,10 @@ GROUP_SYSTEM = (
     "Input: the market, the blog it is for, and lines \"#id | score | rung | angle | intel | phrase\". A higher score means more interest.\n"
     "\n"
     "Rules:\n"
-    "- One topic is one business question. Put phrases together when they ask the same question, also when they differ only in wording, country, language, provider type, product variant or the company named. Keep phrases apart when their answers would differ.\n"
+    "- One topic is one subject that a single blog section can cover in full. Put phrases together when they are about the same subject, also when they ask about different sides of it (different measures of the same thing, different kinds of the same move, different rules in the same area) or differ only in wording, country, language, provider type, product variant or the company named. Keep phrases apart when they are about different subjects. A subject is much narrower than one of the seven needs; each need holds many subjects.\n"
     "- Every id goes into exactly one topic. Make one topic per distinct question, at most 40.\n"
     "\n"
-    "For each topic return: \"topic\" (short name), \"analyst_question\" (one question of at most 25 words that its phrases ask, asked from the market's side about the topic's own subject: how it is changing and what drives that, or what it means for the providers, buyers or investors in this market; ask one thing, never a chain of questions; never a question that the standard report content answers, a definition, a how-it-works question, a question about what part something plays, a list of providers or alternatives to choose from, what one buyer pays or how one buyer picks a provider), \"search_query\" (a web search query of 3 to 8 words that a researcher would type to find recent news and figures on this topic in this market; it names the market's product), \"angle\" (one of: " + ", ".join(ANGLES) + "), \"intel\" (one of the five needs: " + ", ".join(INTEL) + "; the need most of its phrases serve), \"niche_link\" (one sentence: why it matters to this market) and \"ids\".\n"
+    "For each topic return: \"topic\" (short name), \"analyst_question\" (one question of at most 25 words that its phrases ask, asked from the market's side about the topic's own subject: how it is changing and what drives that, or what it means for the providers, buyers or investors in this market; ask one question about the subject as a whole, without listing its sides, and never join a second question to it; never a question that the standard report content answers, a definition, a how-it-works question, a question about what part something plays, a list of providers or alternatives to choose from, what one buyer pays or how one buyer picks a provider), \"search_query\" (a web search query of 3 to 8 words that a researcher would type to find recent news and figures on this topic in this market; it names the market's product), \"angle\" (one of: " + ", ".join(ANGLES) + "), \"intel\" (one of the seven needs: " + ", ".join(INTEL) + "; the need most of its phrases serve), \"niche_link\" (one sentence: why it matters to this market) and \"ids\".\n"
     "\n"
     "Return JSON only: {\"topics\": [{\"topic\": ..., \"analyst_question\": ..., \"search_query\": ..., \"angle\": ..., \"intel\": ..., \"niche_link\": ..., \"ids\": [phrase numbers]}]}. List phrase numbers, never the phrase text."
 )
@@ -685,7 +688,7 @@ def group_research(market, research_phrases, context, logger, scope=None):
 
 
 SCREEN_SYSTEM = (
-    "You screen candidate blog topics for a market research blog about one market. The blog's readers are businesses that need research on this market, beyond what every report on it already gives, under one of the five needs our firm serves:\n"
+    "You screen candidate blog topics for a market research blog about one market. The blog's readers are businesses that need research on this market, beyond what every report on it already gives, under one of the seven needs our firm serves:\n"
     + PILLARS +
     "\n"
     "Standard report content, which every report on this market already gives:\n"
@@ -695,14 +698,14 @@ SCREEN_SYSTEM = (
     "\n"
     "Give every topic exactly one verdict. \"keep\" is the only positive verdict. All other verdicts mark negative topics the blog must avoid.\n"
     "\n"
-    "\"keep\": the member phrases are about THIS market, meaning this market's own product or service, including any listed part of it (the blog only shows which meaning of the market's name is meant), and the answer goes beyond the standard report content and serves one of the five needs above for a company that competes in, supplies, invests in or buys from this market.\n"
+    "\"keep\": the member phrases are about THIS market, meaning this market's own product or service, including any listed part of it (the blog only shows which meaning of the market's name is meant), and the answer goes beyond the standard report content and serves one of the seven needs above for a company that competes in, supplies, invests in or buys from this market.\n"
     "\n"
     "For every \"keep\" topic also write its final \"topic\" (a short name) and its final \"question\": one question of at most 25 words that the blog section will answer. Start from the draft topic and analyst_question. Keep them as they are when the question already meets all of these; rewrite them only when it breaks one:\n"
-    "- It asks what the topic's subject does to this market's business: its demand, competition, prices, costs, sourcing, entry or buyers' decisions across the market. It never asks only what a rule, standard, term or fact is, and never gives advice to one buyer.\n"
+    "- It asks what the topic's subject does to this market's business: its demand, competition, supply, channels, prices, costs, entry or buyers' decisions across the market. It never asks only what a rule, standard, term or fact is, and never gives advice to one buyer.\n"
     "- It names this market's product or service as the market's name does, never a broader, narrower or different category, and never only the blog's own product.\n"
     "- It asks about the market or a group of companies in it. A topic about one named company asks what that company's move means for the market or for the companies that compete like it.\n"
     "- The standard report content does not answer it.\n"
-    "- It asks one thing, in one sentence, with no second question joined to it.\n"
+    "- It asks one question about the topic's subject as a whole, in one sentence, without listing the subject's sides and with no second question joined to it by \"and\" or a comma.\n"
     "Keep the topic's own subject as its member phrases show it. When no such question fits the member phrases, the topic is not \"keep\"; give the negative verdict that fits.\n"
     "\n"
     "Negative topics:\n"
@@ -710,9 +713,9 @@ SCREEN_SYSTEM = (
     "- \"individual\": the person typing the phrases acts as a private consumer for themselves or their family, not for an organisation. This covers what they personally pay, whether they personally qualify, how they apply or sign up, how to read their own result, and finding a provider near them for personal use. It stays \"individual\" even when the service belongs to this market. A topic about buyers or consumers as a group is not \"individual\".\n"
     "- \"shopping\": the phrases look for providers to choose from: lists of providers, a named company's competitors or alternatives, similar sites, ratings or comparisons of providers. This is \"shopping\" whoever is choosing. How buyers as a group choose suppliers and what they weigh is not \"shopping\"; that is \"keep\".\n"
     "- \"career\": the phrases are about a person's work in the field rather than the market. This covers jobs, salaries, hiring of individuals, qualifications, courses, training, certifications and exam preparation for a person.\n"
-    "- \"how_to\": the phrases ask how to carry out the work or operate a tool, ask for a basic definition, ask how two terms or categories differ, or look up a classification code or form, and the answer would be instructions, a glossary entry or a definition that serves none of the five needs. How a company enters, sells in or gets approval to sell in this market is not \"how_to\".\n"
+    "- \"how_to\": the phrases ask how to carry out the work or operate a tool, ask for a basic definition, ask how two terms or categories differ, or look up a classification code or form, and the answer would be instructions, a glossary entry or a definition that serves none of the seven needs. How a company enters, sells in or gets approval to sell in this market is not \"how_to\".\n"
     "- \"brand_support\": the phrases look up one named company or its product: the product itself, its price, login, contact details, account, customer service, manual or complaints. A named company's strategy, deals, moves or positioning in this market is not this verdict; that is \"keep\".\n"
-    "- \"duplicate\": the topic asks the same underlying question as another topic in the list, even when it is worded differently or narrowed to a different provider type, product variant or channel. Give the number of the topic it duplicates in the note; the topic with the higher demand-bearing phrases stays \"keep\".\n"
+    "- \"duplicate\": the topic is about the same subject as another topic in the list, so one blog section would cover both, even when it asks about a different side of that subject, is worded differently or is narrowed to a different provider type, product variant or channel. Give the number of the topic it duplicates in the note; the topic with the higher demand-bearing phrases stays \"keep\".\n"
     "- \"report_standard\": the standard report content listed above already answers the topic's question, so every report and every post on this market already gives it.\n"
     "\n"
     "Rules:\n"
@@ -754,6 +757,8 @@ def _screen_call(market, context, items, logger, scope=None):
         question = " ".join(str(e[4]).split()) if len(e) > 4 and e[4] else ""
         if n not in wanted or n in got or verdict not in SCREEN_VERDICTS:
             continue
+        if verdict == "duplicate" and not ({_to_id(x) for x in re.findall(r"\d+", note)} & (wanted - {n})):
+            continue  # a duplicate must name another listed topic; otherwise it is re-asked
         got[n] = (verdict, note, name, question)
     return got
 
