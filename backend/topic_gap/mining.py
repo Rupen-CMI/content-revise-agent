@@ -696,6 +696,8 @@ SCREEN_SYSTEM = (
     "\n"
     "You get the market name, the blog context, and a numbered list of topics. Each line reads: #n | topic | analyst_question | intel | up to 5 member phrases.\n"
     "\n"
+    "The topics are listed from most searched to least searched. Before giving verdicts, compare every topic with all the others and find the groups of topics that are about the same subject. In each group the first-listed topic is the main topic; every later topic in the group is \"duplicate\" of it, and its phrases are merged into the main topic. The main topic's final topic name and question cover the whole subject of its group.\n"
+    "\n"
     "Give every topic exactly one verdict. \"keep\" is the only positive verdict. All other verdicts mark negative topics the blog must avoid.\n"
     "\n"
     "\"keep\": the member phrases are about THIS market, meaning this market's own product or service, including any listed part of it (the blog only shows which meaning of the market's name is meant), and the answer goes beyond the standard report content and serves one of the seven needs above for a company that competes in, supplies, invests in or buys from this market.\n"
@@ -715,7 +717,7 @@ SCREEN_SYSTEM = (
     "- \"career\": the phrases are about a person's work in the field rather than the market. This covers jobs, salaries, hiring of individuals, qualifications, courses, training, certifications and exam preparation for a person.\n"
     "- \"how_to\": the phrases ask how to carry out the work or operate a tool, ask for a basic definition, ask how two terms or categories differ, or look up a classification code or form, and the answer would be instructions, a glossary entry or a definition that serves none of the seven needs. A comparison of this market's product with an alternative product bears on buyers switching between them and is not \"how_to\"; that is \"keep\". How a company enters, sells in or gets approval to sell in this market is not \"how_to\".\n"
     "- \"brand_support\": the phrases look up one named company or its product: the product itself, its price, login, contact details, account, customer service, manual or complaints. A named company's strategy, deals, moves or positioning in this market is not this verdict; that is \"keep\".\n"
-    "- \"duplicate\": the topic is about the same subject as another topic in the list, so one blog section would cover both, even when it asks about a different side of that subject, is worded differently or is narrowed to a different provider type, product variant or channel. Give the number of the topic it duplicates in the note; the topic with the higher demand-bearing phrases stays \"keep\".\n"
+    "- \"duplicate\": the topic is about the same subject as an earlier topic in the list, so one blog section would cover both, even when it asks about a different side of that subject, is worded differently or is narrowed to a different provider type, product variant, channel, buyer group, buyer industry or country. Its phrases are merged into that earlier topic. Give the number of that earlier topic in the note.\n"
     "- \"report_standard\": the standard report content listed above already answers the topic's question, so every report and every post on this market already gives it.\n"
     "\n"
     "Rules:\n"
@@ -788,6 +790,30 @@ def screen_topics(market, context, topics, logger, scope=None):
             t["analyst_question"] = t["question"] = question
             if name:
                 t["topic"] = name
+    by_n = dict(items)
+    for n, t in items:
+        if t["screen"]["verdict"] != "duplicate":
+            continue
+        target, seen = n, {n}
+        while True:
+            nums = [m for m in (_to_id(x) for x in re.findall(r"\d+", by_n[target]["screen"]["note"]))
+                    if m in by_n and m not in seen]
+            if not nums:
+                target = None
+                break
+            target = nums[0]
+            seen.add(target)
+            if by_n[target]["screen"]["verdict"] != "duplicate":
+                break
+        main = by_n.get(target) if target else None
+        if not main or main["screen"]["verdict"] != "keep":
+            continue
+        main["phrases"] = main["phrases"] + [p for p in t["phrases"] if p not in main["phrases"]]
+        main["demand"] = round(main["demand"] + t["demand"], 4)
+        main["engines"] = sorted(set(main.get("engines", [])) | set(t.get("engines", [])))
+        main.setdefault("phrase_engines", {}).update(t.get("phrase_engines", {}))
+        t["merged_into"] = main["topic"]
+        t["screen"]["note"] += f" (merged into #{target})"
     kept = sorted((t for t in pool if t["screen"]["verdict"] == "keep"),
                   key=lambda t: -t["demand"])
     for t in kept[TOPIC_LIMIT:]:
