@@ -206,15 +206,15 @@ check("tier catalog: the call is made as 'tier_catalog' at temperature 0.1",
 
 with fake_coverage({}), fake_chat_json(capture):
     pipeline.run_tier_catalog(ORIENT, ARTICLE, entries(2), LOG)
-check("tier catalog: the prompt carries the article title, topic summary and bridge angle",
-      "A Blog Title" in capture.user and "the topic" in capture.user and "the angle" in capture.user)
+check("tier catalog: the prompt carries the client's offer (topic summary when there is none)",
+      "the topic" in capture.user and "THE POST'S MARKET:" in capture.user)
 
 with fake_coverage({}), fake_chat_json(capture):
     pipeline.run_tier_catalog(ORIENT, ARTICLE, entries(2), LOG)
 check("tier catalog: the prompt embeds all three tier definitions verbatim",
       all(phrase in capture.user for phrase in (
-          "Tier 1, direct match: the market's core subject is the blog topic, or a market, product or technology the blog names",
-          "Tier 2, adjacent or structural match: the market is directly upstream, downstream, or a component or input of",
+          "Tier 1, direct match: the market's core subject is what the client sells",
+          "Tier 2, adjacent or structural match: the market is directly upstream, downstream, or a component or input of the client's offer",
           "Tier 3, shared driver or end-use match: a different market driven by the same demand driver, regulation",
       )))
 
