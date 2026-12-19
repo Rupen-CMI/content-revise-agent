@@ -18,8 +18,8 @@ LLM_BASE_URL = "https://api.deepseek.com"
 LLM_API_KEY = os.getenv("DEEPSEEK_API_KEY", "")
 LLM_MODEL = "deepseek-chat"
 LLM_TIMEOUT_S = float(os.getenv("LLM_TIMEOUT_S", "180"))
-# Reasoning effort for the main draft call ("write", "refill_*" and the topic chain's "write_topics"). DeepSeek treats effort and thinking as one switch: any value turns thinking on and makes temperature ineffective. Default "high" (2026-12-02, on request); set the env var to "" to turn thinking off.
-WRITE_REASONING_EFFORT = os.getenv("WRITE_REASONING_EFFORT", "high").strip().lower()
+# Reasoning effort for the main draft call ("write", "refill_*" and the topic chain's "write_topics"). DeepSeek treats effort and thinking as one switch: any value turns thinking on and makes temperature ineffective. Default "low" (2026-12-02, on request); set the env var to "" to turn thinking off.
+WRITE_REASONING_EFFORT = os.getenv("WRITE_REASONING_EFFORT", "low").strip().lower()
 # Step 1 web-checks that each market name the LLM proposes is one research firms really publish; set CMI_MARKET_CHECK=0 to skip.
 MARKET_CHECK = os.getenv("CMI_MARKET_CHECK", "1") != "0"
 

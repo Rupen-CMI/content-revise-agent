@@ -45,7 +45,7 @@ _RULES: dict[str, tuple[str, str, str]] = {
         "association, consultancy, data provider, website or survey brand. Never write \"according to\", \"reported by\", \"data from\" "
         "or \"a ... survey\" with an outside name. A company or body may appear as the actor of its own development; that is not naming a source. Date a news item by when its fact says the event happened.A fact with no named source is stated plainly "
         "as a fact about the market and never credited to CMI. Never give a fact an actor it does not list. Never write \"reported\", \"reportedly\", "
-        "\"as reported\" or \"according to reports\", even with no name: state the development itself.")),
+        "\"as reported\" or \"according to reports\", even with no name: state the development itself. Never frame a fact as what a company or body said, stated, reported or announced: state what happened or what it did.")),
     "figures": ("FACTS AND SOURCES", "FIGURE POLICY", (
         "Every figure comes from a listed fact, with its unit and year or period, and the sentence says what it measures. At most two "
         "figures per sentence. A dated event keeps its month and year. Call something recent, new or current only if it is within 12 "
