@@ -349,8 +349,9 @@ def run_write(market_name, report, inp, topics, sponsor, logger, growth=None, ar
     prompt = build_prompt(market_name, report, inp, topics, sponsor, growth=growth)
     has_snapshot = _has_snapshot(inp)
     written = llm.chat_json(WRITE_TOPIC_SYSTEM, prompt, temperature=0.3, call_name="write_topics", logger=logger,
-                            max_tokens=60000 if config.WRITE_REASONING_EFFORT else 9000,
-                            reasoning_effort=config.WRITE_REASONING_EFFORT)
+                            max_tokens=100000 if config.WRITE_REASONING_EFFORT else 9000,
+                            reasoning_effort=config.WRITE_REASONING_EFFORT,
+                            timeout_s=config.TOPIC_LLM_TIMEOUT_S if config.WRITE_REASONING_EFFORT else None)
     sections: list[dict] = []
     used: dict[str, list] = {}
 

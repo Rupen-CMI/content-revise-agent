@@ -129,7 +129,7 @@ describe("POST /api/v1/chat/completions", () => {
     const headers = (init as RequestInit).headers as Record<string, string>;
     expect(headers.authorization).toBe("Bearer sk-test-not-real"); // the install token is NOT forwarded
     const sent = JSON.parse(String((init as RequestInit).body));
-    expect(sent.max_tokens).toBe(20000); // default cap applied
+    expect(sent.max_tokens).toBe(100000); // default cap applied
     expect(sent).not.toHaveProperty("stream");
 
     expect(tokens.recordCall).toHaveBeenCalledTimes(1);

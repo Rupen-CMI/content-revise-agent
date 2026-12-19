@@ -39,6 +39,13 @@ describe("sanitizeRequest", () => {
     expect(sanitizeRequest(null, limits)).toMatchObject({ ok: false });
   });
 
+  it("keeps a valid reasoning_effort and rejects an unknown one", () => {
+    const ok = sanitizeRequest({ ...base, reasoning_effort: "high" }, limits);
+    expect(ok.ok).toBe(true);
+    if (ok.ok) expect(ok.payload.reasoning_effort).toBe("high");
+    expect(sanitizeRequest({ ...base, reasoning_effort: "medium" }, limits)).toMatchObject({ ok: false, status: 400 });
+  });
+
   it("treats stream:false as not streaming", () => {
     expect(sanitizeRequest({ ...base, stream: false }, limits).ok).toBe(true);
   });

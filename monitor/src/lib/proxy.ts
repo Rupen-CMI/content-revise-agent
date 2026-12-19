@@ -24,10 +24,10 @@ export function proxyLimits() {
     maxBodyChars: intEnv("PROXY_MAX_BODY_CHARS", 400_000),
     // A real run makes ~25 calls over several minutes; 60/min per token only stops runaway loops.
     maxCallsPerMinute: intEnv("PROXY_MAX_CALLS_PER_MIN", 60),
-    // Largest completion seen in the run logs was ~13k tokens.
-    maxTokensCap: intEnv("PROXY_MAX_TOKENS_CAP", 20_000),
-    // Must stay below the route's maxDuration (120 s) so we answer 504 ourselves instead of Vercel's.
-    upstreamTimeoutMs: intEnv("PROXY_UPSTREAM_TIMEOUT_MS", 110_000),
+    // Thinking calls (writer, topic filter) use up to ~60k tokens; the writer asks for 100k.
+    maxTokensCap: intEnv("PROXY_MAX_TOKENS_CAP", 100_000),
+    // Must stay below the route's maxDuration (300 s) so we answer 504 ourselves instead of Vercel's.
+    upstreamTimeoutMs: intEnv("PROXY_UPSTREAM_TIMEOUT_MS", 290_000),
     allowedModels: (process.env.ALLOWED_MODELS ?? "deepseek-chat")
       .split(",")
       .map((m) => m.trim())
@@ -50,6 +50,7 @@ const requestSchema = z.object({
   temperature: z.number().min(0).max(2).optional(),
   top_p: z.number().min(0).max(1).optional(),
   max_tokens: z.number().int().min(1).optional(),
+  reasoning_effort: z.enum(["low", "high", "max"]).optional(),
   presence_penalty: z.number().min(-2).max(2).optional(),
   frequency_penalty: z.number().min(-2).max(2).optional(),
   stop: z.union([z.string().max(100), z.array(z.string().max(100)).max(4)]).optional(),

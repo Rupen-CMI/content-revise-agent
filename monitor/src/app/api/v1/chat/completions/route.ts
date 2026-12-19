@@ -5,8 +5,8 @@ import { budgetsEnforced, errorBody, proxyLimits, sanitizeRequest, sanitizeUpstr
 import { findActiveToken, recordCall, spendTodayAll } from "@/lib/tokens";
 
 export const runtime = "nodejs";
-// Real calls peak at ~47 s (3,975 logged calls). 120 s is generous, and well under Vercel's 300 s cap.
-export const maxDuration = 120;
+// Thinking calls (the writer) run 2-4 minutes. 300 s is the Hobby plan's maximum; on Pro it can go up to 800.
+export const maxDuration = 300;
 
 const UPSTREAM = (process.env.DEEPSEEK_BASE_URL ?? "https://api.deepseek.com").replace(/\/+$/, "");
 const NO_STORE = { "cache-control": "no-store" };
