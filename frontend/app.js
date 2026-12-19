@@ -2407,7 +2407,7 @@ function renderEvidencePanel() {
   if (sectionLabels.length > 1 && sectionHint) {
     if (topicMode) {
       sectionLabels[0].textContent = "Picked topics";
-      sectionHint.textContent = "One search ran per picked topic; the number is how many results it found.";
+      sectionHint.textContent = "Several searches ran per picked topic; the number is how many results were kept.";
     }
     sectionLabels[1].hidden = topicMode;
     document.getElementById("step2-section-hits").hidden = topicMode;
@@ -2506,10 +2506,16 @@ function renderEvidencePanel() {
   document.getElementById("step2-confirm-block").hidden = !isSearchDone;
 }
 
-// A topic's display name from the topics payload ("kp" is the fixed Key players topic, "why" the Growth drivers topic).
+// A topic's display name from the topics payload ("kp" is the fixed Key players topic, "why" the Growth drivers topic,
+// "geo" the major-countries section and "geo1".."geo4" its per-country searches).
 function topicNameById(id) {
   if (id === "kp") return "Key players";
   if (id === "why") return "Growth drivers";
+  if (id === "geo") return "Major countries";
+  if (/^geo\d+$/.test(String(id))) {
+    const country = ((state.run && state.run.topics && state.run.topics.geo_countries) || {})[id];
+    return country ? `Country: ${country}` : "Country search";
+  }
   const list = (state.run && state.run.topics && state.run.topics.result && state.run.topics.result.topics) || [];
   const t = list.find((x) => String(x.id) === String(id));
   return (t && (t.name || t.title || t.topic)) || String(id);
@@ -2576,7 +2582,7 @@ function renderStep3Panel() {
   // Market-first chain: every fact sits in exactly one section; show them grouped, with the count and a "thin" badge below the minimum.
   const topicFacts = state.run.selection?.mode === "topics";
   document.getElementById("step3-confirm-btn").disabled = topicFacts && facts.length === 0;
-  const topicFactLi = (e) => `<li>${escapeHtml(e.text)} <span class="option-caption">source: ${e.url ? `<a href="${escapeHtml(e.url)}" target="_blank" rel="noopener">${escapeHtml(e.source || "web")}</a>` : escapeHtml(e.source || "web")}${e.date ? ` &middot; ${escapeHtml(e.date)}` : ""}</span>${e.passage ? `<details class="fact-passage"><summary>source paragraph${e.title ? ` — ${escapeHtml(e.title)}` : ""}</summary><p>${escapeHtml(e.passage)}</p></details>` : ""}</li>`;
+  const topicFactLi = (e) => `<li>${e.country ? `<strong>${escapeHtml(e.country)}:</strong> ` : ""}${escapeHtml(e.text)} <span class="option-caption">source: ${e.url ? `<a href="${escapeHtml(e.url)}" target="_blank" rel="noopener">${escapeHtml(e.source || "web")}</a>` : escapeHtml(e.source || "web")}${e.date ? ` &middot; ${escapeHtml(e.date)}` : ""}</span>${e.passage ? `<details class="fact-passage"><summary>source paragraph${e.title ? ` — ${escapeHtml(e.title)}` : ""}</summary><p>${escapeHtml(e.passage)}</p></details>` : ""}</li>`;
   const sectionCounts = topicFacts ? {} : (state.run.sectionCounts || {});
   const grouped = topicFacts || Object.keys(sectionCounts).length > 0;
   let topicGroupsHtml = "";

@@ -31,6 +31,8 @@ def topic_queries(topic: dict, core: str) -> list[dict]:
         # name on makes engines return unrelated pages. The LLM pick step gets the market block as context.
         phrase = " ".join(str(phrases[0]).split())
         out.append({"id": f"{tid}|p", "question": phrase, "section": "topic", "purpose": purpose})
+    # a search aimed at figures: news queries alone return mostly descriptive stories
+    out.append({"id": f"{tid}|s", "question": f"{q} statistics", "section": "topic", "purpose": purpose})
     return out
 
 
@@ -98,6 +100,63 @@ def growth_topic(fact_sheet: dict, core: str, logger: logging.Logger) -> dict | 
                                 + "; ".join(f"{n}. {l}" for n, l in enumerate(labels, 1)) + "?"}
 
 
+GEO_SYSTEM = "You choose the countries that matter most to one market, for a market research blog. Respond with JSON only."
+
+GEO_USER = """Market: {core}
+{regions}
+RULES
+1. Pick the 3 or 4 countries where this market is most active today: the largest buyers or makers of its products or services. When the report's leading or fastest-growing region is given, at least one country comes from each.
+2. "country": the country's common English name.
+3. "query": a web search query of 3-8 words that finds recent news about this market's products or services in that country: their own words in English plus the country's English name written in full, typed as a person types into a search engine. Never the words market, industry, report or news. No year, no quotes, no "OR".
+4. Name countries only, never a region, a continent or a group of countries.
+
+OUTPUT: {{"countries": [{{"country": "<name>", "query": "<search query>"}}]}}"""
+
+
+def geo_topic(fact_sheet: dict, core: str, logger: logging.Logger) -> dict | None:
+    """The countries section's pseudo-topic: 3-4 major countries for this market, one news query each."""
+    regs = (fact_sheet or {}).get("regions") or {}
+    lines = []
+    for which, label in (("leader", "Leading region in the report"), ("fastest", "Fastest-growing region in the report")):
+        r = regs.get(which)
+        if isinstance(r, dict) and r.get("name"):
+            lines.append(f"{label}: {r['name']}")
+    try:
+        res = llm.chat_json(GEO_SYSTEM, GEO_USER.format(core=core, regions="\n".join(lines)),
+                            call_name="geo_countries", logger=logger, temperature=0, max_tokens=800)
+    except Exception as e:
+        logger.warning(f"[topic-evidence] countries: call failed ({e}); no countries section")
+        return None
+    countries, queries, seen = [], [], set()
+    for c in ((res or {}).get("countries") or []):
+        if len(countries) >= 4:
+            break
+        if not isinstance(c, dict):
+            continue
+        name = " ".join(str(c.get("country") or "").split())
+        if not name or name.lower() in seen:
+            continue
+        q = " ".join(str(c.get("query") or "").split())
+        if not q or len(q.split()) > 10 or '"' in q:
+            q = f"{core} {name}"
+        elif name.lower() not in q.lower():
+            q = f"{q} {name}"  # the model sometimes drops the country or writes it in another form
+        seen.add(name.lower())
+        countries.append(name)
+        queries.append(q)
+    if len(countries) < 2:
+        logger.info("[topic-evidence] countries: fewer than 2 countries; no countries section")
+        return None
+    logger.info(f"[topic-evidence] countries: {countries}; queries: {queries}")
+    listed = ", ".join(countries[:-1]) + " and " + countries[-1]
+    parts = [{"id": f"geo{n}", "topic": c, "country": c, "queries": [q],
+              "analyst_question": f"How is the {core} market changing in {c}: its demand, adoption, rules, prices, supply "
+                                  "or the moves of its companies there?"}
+             for n, (c, q) in enumerate(zip(countries, queries), 1)]
+    return {"id": "geo", "topic": "Major countries", "countries": countries, "queries": queries, "parts": parts,
+            "analyst_question": f"How does the {core} market behave differently in {listed}?"}
+
+
 def _queries_for(topic: dict, core: str) -> list[dict]:
     if topic["id"] == "kp":
         purpose = topic.get("analyst_question") or topic.get("topic") or ""
@@ -105,23 +164,27 @@ def _queries_for(topic: dict, core: str) -> list[dict]:
               for i, ph in enumerate(topic["phrases"])]
         qs.append({"id": "kp|q", "question": topic["analyst_question"], "section": "topic", "purpose": purpose})
         return qs
-    if topic["id"] == "why":
+    if topic["id"] == "why" or topic.get("country"):
         purpose = topic.get("analyst_question") or topic.get("topic") or ""
-        return [{"id": f"why|{i}", "question": q, "section": "topic", "purpose": purpose}
+        return [{"id": f"{topic['id']}|{i}", "question": q, "section": "topic", "purpose": purpose}
                 for i, q in enumerate(topic["queries"])]
     return topic_queries(topic, core)
 
 
-def _topics_with_growth(topics: list[dict], growth: dict | None = None) -> list[dict]:
+def _topics_with_growth(topics: list[dict], growth: dict | None = None, geo: dict | None = None) -> list[dict]:
     topics = list(topics)
-    if isinstance(growth, dict) and not any(t["id"] == "why" for t in topics):
-        topics.append(growth)
+    extras = [growth] if isinstance(growth, dict) else []
+    if isinstance(geo, dict):
+        extras += list(geo.get("parts") or [])
+    for extra in extras:
+        if isinstance(extra, dict) and not any(t["id"] == extra["id"] for t in topics):
+            topics.append(extra)
     return topics
 
 
 def collect(topics: list[dict], core: str, logger: logging.Logger,
-            growth: dict | None = None, scope=None, market=None) -> dict[str, list]:
-    all_topics = _topics_with_growth(topics, growth)
+            growth: dict | None = None, geo: dict | None = None, scope=None, market=None) -> dict[str, list]:
+    all_topics = _topics_with_growth(topics, growth, geo)
     block = mining._market_block(market or core, scope)
 
     def run(topic: dict) -> tuple[str, list]:
@@ -131,8 +194,12 @@ def collect(topics: list[dict], core: str, logger: logging.Logger,
         pool = pipeline.run_question_evidence(questions, logger)
         seen: set[str] = set()
         kept = []
-        for hits in pool.values():
-            for h in hits:
+        lists = list(pool.values())
+        for rank in range(max((len(x) for x in lists), default=0)):
+            for hits in lists:
+                if rank >= len(hits):
+                    continue
+                h = hits[rank]
                 if h.url in seen:
                     continue
                 seen.add(h.url)
@@ -140,7 +207,7 @@ def collect(topics: list[dict], core: str, logger: logging.Logger,
                 if external_reports.is_rival_host(host) or "coherentmarketinsights" in host:
                     continue
                 kept.append(h)
-        return topic["id"], kept[:10]
+        return topic["id"], kept[:12]
 
     with ThreadPoolExecutor(max_workers=3) as ex:
         return dict(ex.map(run, all_topics))
@@ -149,7 +216,7 @@ def collect(topics: list[dict], core: str, logger: logging.Logger,
 SELECT_SYSTEM = """You pick, from numbered passages of web pages, the facts that answer one analyst question about one market, for a market research blog, and you judge what each fact proves.
 
 Rules:
-- Return at most 6 facts.
+- Return at most {max_facts} facts.
 - "quote": the page's own words that state the fact, copied exactly from one numbered passage, one or two consecutive sentences.
 - "text": one sentence that restates only what the quote says. Keep its figures, units, names, places, product names and scope exactly as the quote gives them. Never widen the scope: a part stays a part, a pilot stays a pilot, one product stays one product, a temporary measure stays temporary. Never attach a figure to a different subject than the quote attaches it to.
 - "about": the product, service, organisation or group the fact is about, in a few words.
@@ -157,18 +224,22 @@ Rules:
 - "link": "direct" when the fact is about this market's own products, services, buyers, providers or rules and shows something about the analyst question; "context" when it is about a wider industry, another market, a general trend or a policy that does not name this market's products or services, or when it relates to the question only loosely.
 - "event_date": when the event the fact describes happened, as the quote or the page states it, written "YYYY-MM-DD", "YYYY-MM" or "YYYY"; "" when the page does not say. The article's date in its header is never the event date.
 - Keep the country, state or city a fact applies to whenever the page names it.
+- Prefer facts that state a figure (an amount, a share, a count, a rate, a price, a volume or a survey result) over facts that only describe. When the passages hold figures that answer the analyst question, at least half of the facts you return carry one, each with the subject, place and period its quote gives it.
 - Use only what the numbered passages say. Add nothing from memory.
 - An article marked "headline and search summary only" gives only its headline and summary: take nothing from it that they do not state.
 - Only facts whose event happened within the 12 months before the given date, or, when the page does not state the event date, from pages published within those 12 months.
 - Skip facts about other markets (a listed part of this market is not another market), unsourced opinions, advertising claims and negative framing of the market. Skip a fact whose plain meaning works against the market; never turn its meaning around.
 - Skip anything taken from market research firms' reports.
 - "source_name": the publication or organisation the fact comes from. "passage": the id of the passage the quote comes from.
-{reason_rule}
+{reason_rule}{country_rule}
 Then judge the facts together. "answers": "yes" when the direct facts together answer the analyst question, "partly" when they answer part of it, "no" when they do not answer it.
 
 Return JSON only: {"facts": [{"passage": str, "quote": str, "text": str, "about": str, "shows": str, "link": "direct" or "context", "event_date": str, "source_name": str}], "answers": "yes" or "partly" or "no"}"""
 
 REASON_RULE = '- "reason": the number of the growth reason, from the analyst question, that this fact shows at work in this market. Leave out a fact that shows none of them.\n'
+COUNTRY_RULE = ("- Every fact is about {country} itself: leave out a fact about another country, the whole world or a region. "
+                "A figure for the size, growth or share of a whole market in {country} is kept only when its source is a government body, a regulator or a trade or industry association; leave it out when it comes from a company or a market research firm. "
+                "Fill in \"country\" with {country}.\n")
 
 _NUM_RE = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
@@ -315,10 +386,14 @@ def _select_topic(topic: dict, hits: list, psg: list, market: str, today: dateti
         pages.append("\n".join([head] + [f"({p['pid']}) {p['text']}" for p in plist]))
     user = (f"Today's date: {today:%Y-%m-%d}\n{mining._market_block(market, scope)}\nTopic: {topic.get('topic', tid)}\n"
             f"Analyst question: {topic['analyst_question']}\n\nPassages:\n\n" + "\n\n".join(pages))
-    system = SELECT_SYSTEM.replace("{reason_rule}", "")
+    country = topic.get("country")
+    system = (SELECT_SYSTEM.replace("{max_facts}", "3" if country else "6")
+              .replace("{country_rule}", COUNTRY_RULE.replace("{country}", country) if country else ""))
     if tid == "why":
-        system = (SELECT_SYSTEM.replace("{reason_rule}", REASON_RULE)
+        system = (system.replace("{reason_rule}", REASON_RULE)
                   .replace('"source_name": str}', '"source_name": str, "reason": int}'))
+    else:
+        system = system.replace("{reason_rule}", "")
     try:
         res = llm.chat_json(system, user, call_name="topic_evidence_select", logger=logger,
                             temperature=0, max_tokens=3000)
@@ -326,12 +401,12 @@ def _select_topic(topic: dict, hits: list, psg: list, market: str, today: dateti
         logger.warning(f"[topic-evidence] {tid}: selection call failed ({e}); no facts for this topic")
         return []
     res = res if isinstance(res, dict) else {}
-    if str(res.get("answers") or "").strip().lower() == "no":
+    if str(res.get("answers") or "").strip().lower() == "no" and not topic.get("country"):
         logger.info(f"[topic-evidence] {tid}: the facts do not answer the question; topic dropped")
         return []
     now = today.replace(tzinfo=None)
     out, context, seen = [], [], set()
-    drop = {"context": 0, "quote": 0, "numbers": 0, "sizing": 0, "rival": 0, "old": 0, "reason": 0, "other": 0}
+    drop = {"context": 0, "quote": 0, "numbers": 0, "sizing": 0, "rival": 0, "old": 0, "reason": 0, "country": 0, "other": 0}
     for f in res.get("facts") or []:
         if not isinstance(f, dict):
             drop["other"] += 1
@@ -343,7 +418,7 @@ def _select_topic(topic: dict, hits: list, psg: list, market: str, today: dateti
             continue
         h = hits[p["hit"]]
         role = "direct" if str(f.get("link")).strip().lower() == "direct" else "context"
-        if role == "context" and tid in ("why", "kp"):
+        if role == "context" and (tid in ("why", "kp") or country):
             drop["context"] += 1
             continue
         quote = str(f.get("quote") or "").strip()
@@ -390,6 +465,7 @@ def _select_topic(topic: dict, hits: list, psg: list, market: str, today: dateti
                     "about": str(f.get("about") or "").strip(), "url": h.url, "event_date": raw_event,
                     "reported": rep_month, "date": date,
                     "source_name": str(f.get("source_name") or h.source or ""), "reason": reason,
+                    "country": country,
                     "passage": p["text"], "title": p["title"]})
     used = 0
     if len(out) < MIN_DIRECT:
@@ -414,8 +490,15 @@ def select(topics: list[dict], hits_by_topic: dict[str, list], market: str, logg
     with ThreadPoolExecutor(4) as ex:
         results = list(ex.map(lambda t: _select_topic(t, hits_by_topic[t["id"]], ranked.get(t["id"]) or [], market, today, logger, scope),
                               work))
+    geo_with = [t["country"] for t, r in zip(work, results) if t.get("country") and r]
+    if 0 < len(geo_with) < 2:
+        logger.info(f"[topic-evidence] countries: facts for {geo_with} only; no countries section")
+        results = [[] if t.get("country") else r for t, r in zip(work, results)]
+    elif geo_with:
+        logger.info(f"[topic-evidence] countries with facts: {geo_with}")
     items, n, seen_texts = [], 0, set()
     for t, facts_ in zip(work, results):
+        tid = "geo" if t.get("country") else t["id"]
         for f in facts_:
             norm = " ".join(str(f["text"]).lower().split())
             if norm in seen_texts:
@@ -427,9 +510,9 @@ def select(topics: list[dict], hits_by_topic: dict[str, list], market: str, logg
             name = (f.get("source_name") or "").strip() or "web"
             items.append({"id": f"E{n}", "kind": "evidence", "tags": [], "text": f["text"], "detail": "",
                           "source": f"{name}, {month}" if month else name, "origin": "topic", "historical": False,
-                          "sections": {t["id"]}, "subsegment": None, "topic": t["id"], "url": f["url"],
+                          "sections": {tid}, "subsegment": None, "topic": tid, "url": f["url"],
                           "date": f["date"], "quote": f["quote"], "shows": f["shows"], "about": f["about"],
-                          "event_date": f["event_date"], "reported": f["reported"], "reason": f["reason"],
+                          "event_date": f["event_date"], "reported": f["reported"], "reason": f["reason"], "country": f.get("country"),
                           "role": f.get("role") or "direct", "passage": f.get("passage", ""), "title": f.get("title", "")})
     return items
 

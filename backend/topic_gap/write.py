@@ -28,10 +28,17 @@ _KEYWORDS = """KEYWORDS
 6. The market's synonyms may replace the market name elsewhere."""
 
 _ACCURACY = """RULES: FACT ACCURACY
-1. Figures. Every figure comes from a listed fact, with its unit and year or period, and keeps the scope the fact gives it. At most two figures per sentence. Never calculate or describe multiples, ratios, differences or percentage changes between figures.
+1. Figures. Every figure comes from a listed fact, with its unit and year or period, and keeps the scope the fact gives it. At most two figures per sentence. Never calculate or describe multiples, ratios, differences or percentage changes between figures. Every figure a block's facts give is stated in that block: a fact that carries a figure is never told without it.
 2. Dates. Date an event only by when its fact says it happened. A fact whose event date is not stated gets no date, and its published month is never written as the date of the event. Write every date with the month's name in letters and the day and year in digits; never write a date as digits alone.
 3. Names and scope. Write every organisation, product, programme and law name exactly as the fact's source words write it. Keep each fact's actor, product, place, scope and time limits: a part is never the whole, a temporary measure is never permanent, an option is never a requirement.
-4. Evidence and inference. A fact supports only what its "shows" note says. Never stretch a fact to a different product, place, market or period, and never invent a requirement, cause, consequence, promise or guarantee that no fact states. CMI's reading of the facts is worded as an inference, follows from facts in the same block, adds no fact, and is never certainty or advice. A block with few facts stays short; it is never filled out with reasoning. A fact marked background only is stated with its own subject, as the setting around the market, and never as proof of a claim about this market."""
+4. Evidence and inference. A fact supports only what its "shows" note says. Never stretch a fact to a different product, place, market or period, and never state as fact a requirement, cause, consequence, promise or guarantee that no fact states. CMI's view (see CMI VIEW) is a judgement, never a new fact: it adds no figure, date, name, event or study, and it reads as CMI's judgement, never as something that happened. A block with few facts stays short. A fact marked background only is stated with its own subject, as the setting around the market, and never as proof of a claim about this market."""
+
+_VIEW = """CMI VIEW
+1. CMI's analysts are experts on this market, and the post carries their view. The opening and the snapshot state facts only, so at least half of the words of every topic section, the countries section and the conclusion are CMI's view, which makes CMI's view at least 40% of the whole post; the rest states the facts.
+2. A view sentence makes a clear, committed judgement built on the facts in its own block: what the facts mean for the market, why they matter, which providers, buyers or countries gain and how, where the market is heading over the next few years, and what the market's companies or investors should weigh. It takes a position that an informed reader could disagree with, and gives its reason. A sentence that only describes, summarises or generalises the facts, or says that something matters or is being weighed, is not a view.
+3. Word the view as judgement: confident and direct, never hedged into saying nothing, and never written as an event that happened, a certainty or a guarantee. Vary how each view is phrased: no two views in the post open with the same words or the same sentence pattern, and the views do not all address the same audience. Attribute a view to CMI's analysts by role in only one or two sentences of the whole post.
+4. A view adds no figure, date, name, event, study or source that the facts do not give, and never advises a single buyer."""
+
 
 
 def _title_rule(bare: str, full_name: str) -> str:
@@ -116,6 +123,16 @@ def topic_range(n_facts: int) -> tuple[int, int]:
     return 220, 300
 
 
+def geo_range(n_countries: int) -> tuple[int, int]:
+    """Word range of the countries section: 70-100 words per country with facts."""
+    return 70 * n_countries, 100 * n_countries
+
+
+def _countries(items: list[dict]) -> list[str]:
+    """Countries with facts for the countries section, in the order their facts come."""
+    return list(dict.fromkeys(str(i["country"]) for i in items if i.get("topic") == "geo" and i.get("country")))
+
+
 def _fact_weight(items: list[dict], tid: str) -> int:
     """Facts of one topic as the length rule counts them: direct facts whole, background facts half (rounded down)."""
     own = [i for i in items if i.get("topic") == tid]
@@ -135,6 +152,10 @@ def body_total(inp, topics) -> tuple[int, int]:
     lo, hi = lo + 80, hi + 120
     for t in topics:
         a, b = topic_range(_fact_weight(items, t["id"]))
+        lo, hi = lo + a, hi + b
+    n_geo = len(_countries(items))
+    if n_geo:
+        a, b = geo_range(n_geo)
         lo, hi = lo + a, hi + b
     return lo, hi
 
@@ -196,6 +217,22 @@ def build_prompt(market_name, report, inp, topics, sponsor, today=None, growth=N
     mode = writer.sponsor_mode(sponsor.text)
     lo, hi = body_total(inp, topics)
 
+    countries = _countries(items)
+    if countries:
+        g_lo, g_hi = geo_range(len(countries))
+        layout_countries = (
+            f'countries: {{"heading", "paragraphs", "facts"}}, {g_lo}-{g_hi} words: how the market behaves differently in its major countries. '
+            "One paragraph per country listed under COUNTRIES, in the given order, with the country named in its first sentence. Each paragraph "
+            "states that country's facts, figures first, and then CMI's view of what sets the country apart from the others: why its market "
+            "behaves as it does and what that means for the providers selling there. Compare the countries only through their own facts; a "
+            "country's market size, growth or share is stated only when its facts give it. The heading names the market and says what differs between its countries.")
+        shape_countries = '  "countries": {"heading": "<heading>", "paragraphs": ["<paragraph>", "..."], "facts": ["<fact ids>"]},'
+        countries_block = "\n\nCOUNTRIES\n" + "\n\n".join(
+            f"Country: {c}\n{_fact_block([i for i in items if i.get('topic') == 'geo' and i.get('country') == c])}" for c in countries)
+    else:
+        layout_countries = "countries: null. This post has no countries section."
+        shape_countries = '  "countries": null,'
+        countries_block = ""
     topic_blocks = []
     lt_by_topic = {lt.get("topic"): lt["keyword"] for lt in getattr(inp, "longtails", []) or []}
     for n, t in enumerate(topics, 1):
@@ -218,7 +255,7 @@ def build_prompt(market_name, report, inp, topics, sponsor, today=None, growth=N
     tmpl_topics = ",\n    ".join(
         f'{{"id": "{i}", "heading": "<heading>", "paragraphs": ["<paragraph>", "..."], "facts": ["<fact ids>"]}}' for i in ids)
 
-    rules = prompt_rules.render(skip=("primary", "keyword_topic", "keyword_slot", "keyword_scope", "length", "figures", "analysis", "kp_names", "kp_repeat"))
+    rules = prompt_rules.render(skip=("primary", "keyword_topic", "keyword_slot", "keyword_scope", "length", "figures", "analysis", "kp_names", "kp_repeat", "opinion"))
     return f"""Today's date is {today or date.today().isoformat()}.
 
 TASK
@@ -231,9 +268,10 @@ LAYOUT (in this order), returned as JSON
    Retained text and client rules:
 {client_block}
 3. {layout_snapshot}
-4. topics: one object per picked topic, in the given order: {{"id", "heading", "paragraphs", "facts"}}, each as long as the length its topic block gives. The heading answers the reader's search: for about half of the topic headings (at least one) use a question as people search it; the others a short topic phrase. The section answers the analyst question with one claim, stated in its first two sentences and no more strongly than the topic's facts show. The rest of the section states the facts behind that claim, each as the event, figure or action itself and no further than its "shows" note, in the order that builds the case. Where facts differ in place, scale or date, keep them apart rather than adding them up into one trend. After the facts, the section may give CMI's reading of what they mean for the market in one or two sentences, worded as an inference. Write it from the market's side, never as a buyer's guide: never explain how a product or service works and never advise a single buyer. Use only that topic's facts; {facts_ref} belong to the snapshot alone.
-5. conclusion: {{"heading", "paragraphs"}}, 80-120 words, no digits, restates no figure, its last sentence is a CMI analyst view.
-6. faq_questions: one question per picked topic, in the topic order. Each asks what a reader of market research wants to know about that topic in this market: the demand or spending it creates and how fast that is changing, who buys and why, which companies lead or compete, how prices are moving, what regulation or technology is changing, or the outlook. Never how something works, how to do something, or what one buyer or provider does or should do. Word it the way people type a question into Google: plain words, no jargon or acronyms the public would not use, 6 to 14 words, naming the topic's subject, ending with a question mark. No two questions ask the same thing, none repeats a topic heading word for word, and the post you write must answer each one with its facts. Write the questions only, no answers.
+4. topics: one object per picked topic, in the given order: {{"id", "heading", "paragraphs", "facts"}}, each as long as the length its topic block gives, written in paragraphs of 40 to 100 words, so a section longer than 100 words has two or more paragraphs. The heading answers the reader's search: for about half of the topic headings (at least one) use a question as people search it; the others a short topic phrase. The section answers the analyst question with one claim, stated in its first two sentences and no more strongly than the topic's facts show. The rest of the section states the facts behind that claim, each as the event, figure or action itself and no further than its "shows" note, in the order that builds the case. Where facts differ in place, scale or date, keep them apart rather than adding them up into one trend; when they come from different countries, say what the difference between the countries means. CMI's view runs through the section, about 40% of its words (see CMI VIEW): after a fact or a pair of facts, say what they mean for the market, and close the section with CMI's judgement on where this subject is heading. Write it from the market's side, never as a buyer's guide: never explain how a product or service works and never advise a single buyer. Use only that topic's facts; {facts_ref} belong to the snapshot alone and the country facts to the countries block alone.
+5. {layout_countries}
+6. conclusion: {{"heading", "paragraphs"}}, 80-120 words, no digits, restates no figure. It is mostly CMI's view of where the market is heading and what that means for its providers and investors; its last sentence is a CMI analyst view.
+7. faq_questions: one question per picked topic, in the topic order. Each asks what a reader of market research wants to know about that topic in this market: the demand or spending it creates and how fast that is changing, who buys and why, which companies lead or compete, how prices are moving, what regulation or technology is changing, or the outlook. Never how something works, how to do something, or what one buyer or provider does or should do. Word it the way people type a question into Google: plain words, no jargon or acronyms the public would not use, 6 to 14 words, naming the topic's subject, ending with a question mark. No two questions ask the same thing, none repeats a topic heading word for word, and the post you write must answer each one with its facts. Write the questions only, no answers.
 "facts" lists the ids of the facts each block used. Total body: {lo}-{hi} words.
 
 OUTPUT SHAPE
@@ -245,6 +283,7 @@ OUTPUT SHAPE
   "topics": [
     {tmpl_topics}
   ],
+{shape_countries}
   "conclusion": {{"heading": "<heading>", "paragraphs": ["<paragraph>", "..."]}},
   "faq_questions": ["<question>", "..."]
 }}
@@ -253,10 +292,11 @@ FACTS
 {facts_snapshot}
 
 TOPICS
-{chr(10).join(chr(10) + b for b in topic_blocks).lstrip()}
+{chr(10).join(chr(10) + b for b in topic_blocks).lstrip()}{countries_block}
 
 {rules}
 {_ACCURACY}
+{_VIEW}
 {_KEYWORDS}
 """
 
@@ -335,6 +375,10 @@ def run_write(market_name, report, inp, topics, sponsor, logger, growth=None, ar
     for t in topics:
         b = by_id.get(str(t["id"])) or {}
         add(str(t["id"]), b.get("heading"), ["topic", t["id"]], _paras(b), b.get("facts"))
+    if _countries(list(inp.items.values())):
+        geo_b = written.get("countries")
+        geo_b = geo_b if isinstance(geo_b, dict) else {}
+        add("geo", geo_b.get("heading"), ["topic", "geo"], _paras(geo_b), geo_b.get("facts"))
     con = written.get("conclusion")
     con = con if isinstance(con, dict) else {}
     add("conclusion", con.get("heading"), ["conclusion"], _paras(con))

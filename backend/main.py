@@ -1489,6 +1489,7 @@ def _topics_payload(run: RunState) -> dict:
     hits = run.topic_state.get("hits") or {}
     return {"chain_mode": config.CHAIN_MODE, "result": result or None, "pick": run.topic_state.get("pick", []),
             "evidence_counts": {tid: len(h) for tid, h in hits.items()},
+            "geo_countries": {p["id"]: p["country"] for p in ((run.topic_state.get("geo") or {}).get("parts") or []) if isinstance(p, dict)},
             "confirmed": bool(run.topic_state.get("picked")) or bool(run.topic_state.get("confirmed")),
             "fact_sheet": run.fact_sheet, "fact_sheet_warnings": list(run.report_warnings or []),
             "report_mode": run.report_mode}
@@ -1506,6 +1507,7 @@ def _step2_topics(run: RunState) -> dict:
     timer = run.step2_timer = StageTimer(run.logger, "Evidence")
     warnings: list[str] = list(run.client_notes) + list(run.report_warnings)
     growth = None
+    geo = None
     try:
         if run.clients and config.CLIENT_REWRITE:
             with timer.stage("Client check"):
@@ -1514,8 +1516,10 @@ def _step2_topics(run: RunState) -> dict:
                 warnings += [f"{c.host}: {n}" for n in clients_mod.brief_notes(c)]
         with timer.stage("Growth reasons"):
             growth = topic_evidence.growth_topic(run.fact_sheet, core, run.logger)
+        with timer.stage("Country picks"):
+            geo = topic_evidence.geo_topic(run.fact_sheet, core, run.logger)
         with timer.stage("Topic web search"):
-            hits_by = topic_evidence.collect(picked, core, run.logger, growth=growth,
+            hits_by = topic_evidence.collect(picked, core, run.logger, growth=growth, geo=geo,
                                                 scope=run.topic_state["result"].get("scope"), market=run.report.name)
     except (PipelineError, LLMError, LiveFetchError) as e:
         raise _pipeline_failure(run.logger, "Evidence step", e)
@@ -1523,6 +1527,7 @@ def _step2_topics(run: RunState) -> dict:
     run.topic_state["tried"] = [t["id"] for t in picked]
     run.topic_state["hits"] = hits_by
     run.topic_state["growth"] = growth
+    run.topic_state["geo"] = geo
     run.topic_state.pop("items", None)
     seen: set[str] = set()
     flat = []
@@ -1593,7 +1598,7 @@ def _step3_topics(run: RunState, *, new_ids: set[str] | None = None) -> dict:
         raise HTTPException(400, "run the evidence step first")
     run.logger.info("STEP 3 (topic chain)")
     try:
-        all_topics = topic_evidence._topics_with_growth(run.topic_state["picked"], growth=run.topic_state.get("growth"))
+        all_topics = topic_evidence._topics_with_growth(run.topic_state["picked"], growth=run.topic_state.get("growth"), geo=run.topic_state.get("geo"))
         def _select(topics):
             return topic_evidence.select(topics, run.topic_state["hits"], run.report.name, run.logger,
                                          scope=run.topic_state["result"].get("scope"),
@@ -1619,7 +1624,7 @@ def _step3_topics(run: RunState, *, new_ids: set[str] | None = None) -> dict:
         spare = with_facts[config.TOPIC_WRITE_COUNT:]
         if spare:
             run.logger.info(f"[topics] {len(write)} topics with facts are written; spare topics not used: {[t['id'] for t in spare]}")
-            keep = {t["id"] for t in write} | {"kp", "why"}
+            keep = {t["id"] for t in write} | {"kp", "why", "geo"}
             items = [dict(i, id=f"E{n}") for n, i in enumerate((i for i in items if i["topic"] in keep), 1)]
             have = {i["topic"] for i in items}
         short = len(write) < config.TOPIC_WRITE_COUNT
@@ -1653,7 +1658,7 @@ def _step3_topics(run: RunState, *, new_ids: set[str] | None = None) -> dict:
     run.topic_state["items"] = items
     run.selection = {"mode": "topics", "evidence": [
         {"id": i["id"], "text": i["text"], "source": i["source"], "url": i["url"], "date": i["date"], "topic": i["topic"],
-         "passage": i.get("passage", ""), "title": i.get("title", "")}
+         "passage": i.get("passage", ""), "title": i.get("title", ""), "country": i.get("country")}
         for i in items]}
     run.evidence = "\n".join(f"[{i['id']}] ({i['topic']}) {i['text']} — {i['source']} {i['url']}" for i in items)
     counts: dict[str, int] = {}

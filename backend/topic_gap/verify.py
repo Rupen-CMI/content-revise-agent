@@ -30,9 +30,9 @@ THE POST (numbered sentences, grouped by block):
 
 VERDICTS
 - "supported": every factual claim in the sentence is stated by the sources, with the same actor, product, place, scope, date and direction.
-- "inference": a reading of facts already in the post, worded as an inference or as the view of CMI, its analysts or its research team, that adds no fact, figure, date, name, requirement, promise or guarantee.
+- "inference": a judgement built on facts already in the post: what they mean, why they matter, who gains, where the market is heading, or what its companies or investors should weigh, worded as a judgement or as the view of CMI, its analysts or its research team. It adds no fact, figure, date, name, event, requirement, promise or guarantee. A confident or forward-looking judgement is still an inference.
 - "general": common background that names no figure, date, organisation, law or product and makes no requirement, promise or guarantee.
-- "unsupported": states as fact something the sources do not state, or turns an inference into a certainty, a requirement, a guarantee or a promise.
+- "unsupported": states as fact something the sources do not state (an event, figure, date, name, action or rule), or turns a judgement into a certainty, a requirement, a guarantee or a promise.
 - "wrong": conflicts with the sources: a different figure, name, date, scope, product, place or direction.
 For "wrong", "fix" is the same sentence corrected to match the sources, changing as little as possible and keeping every [[...]] token exactly; otherwise "fix" is "".
 For "unsupported" and "wrong", "why" names the problem in a few words; otherwise "why" is "".
@@ -186,6 +186,11 @@ def verify_post(sections, inp, article_text, logger):
         else:
             logger.info(f"[verify] {label}: corrected ({a[1]}): {s[:100]} -> {a[2][:100]}")
     logger.info("[verify] verdicts: " + ", ".join(f"{v}={c}" for v, c in sorted(counts.items())))
+    total_w = sum(len(s.split()) for _, s, _ in numbered.values())
+    view_w = sum(len(numbered[k][1].split()) for k in numbered
+                 if str((verdicts.get(k) or {}).get("verdict") or "").strip().lower() == "inference")
+    if total_w:
+        logger.info(f"[verify] view share: {view_w / total_w:.0%} of checked words are CMI view (inference)")
 
     out = []
     for si, sec in enumerate(sections):
