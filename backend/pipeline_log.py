@@ -6,6 +6,8 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
+from version import APP_VERSION
+
 LOG_DIR = Path(__file__).parent / "logs"
 
 _root_handlers_installed = False
@@ -82,6 +84,7 @@ def new_run_logger(label: str = "run") -> tuple[logging.Logger, Path]:
     _install_root_handlers(path)
     base = logging.getLogger("revamp")
     adapter = logging.LoggerAdapter(base, {"revamp_run_id": next(_run_id_counter)})
+    base.info(f"APP VERSION: {APP_VERSION}")
     return adapter, path
 
 

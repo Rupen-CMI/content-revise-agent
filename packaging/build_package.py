@@ -579,6 +579,20 @@ def stage_backend_sources() -> None:
     log(f"  staged {len(sm_files)} saved rival sitemaps")
 
 
+def stamp_version(app_version: str, user_label: str) -> None:
+    """Overwrite the STAGED backend/version.py (the repo copy stays "dev") so every run log starts with
+    the release name, build date, git commit and user of this package."""
+    r = run(["git", "-C", str(REPO), "rev-parse", "--short", "HEAD"], quiet=True, capture_output=True, text=True)
+    commit = r.stdout.strip() if r.returncode == 0 else "unknown"
+    d = run(["git", "-C", str(REPO), "status", "--porcelain", "--untracked-files=no"], quiet=True, capture_output=True, text=True)
+    if d.returncode == 0 and d.stdout.strip():
+        commit += "+uncommitted"
+    day = __import__("datetime").date.today().strftime("%Y-%m-%d")
+    stamp = f"{app_version or 'unversioned'} (built {day}, commit {commit}, user {user_label})"
+    (STAGE / "backend" / "version.py").write_text(f'APP_VERSION = {stamp!r}\n', encoding="utf-8")
+    log(f"version stamp: {stamp}")
+
+
 def read_env_file() -> dict[str, str]:
     env = {}
     for line in (REPO / ".env").read_text().splitlines():
@@ -1062,6 +1076,7 @@ def main() -> None:
                     help="End-user label baked into this distribution (who this copy belongs "
                          "to) -- shown on the dashboard and in the zip filename. Pass it for "
                          "every distribution build; 'unlabeled' makes installs hard to tell apart.")
+    ap.add_argument("--app-version", dest="app_version", default="", metavar="NAME", help="Release name written at the top of every run log of this package, e.g. v2.4. Required for distribution builds.")
     ap.add_argument("--proxy-token", dest="proxy_token", default=os.environ.get("MONITOR_PROXY_TOKEN", ""),
                     metavar="TOKEN",
                     help="This user's LLM-proxy token (cmi_...; mint with `npm run token` in monitor/). "
@@ -1076,6 +1091,8 @@ def main() -> None:
                     help="LEGACY: ship the DeepSeek key itself in the package instead of using the "
                          "proxy. Not recommended: the key can be extracted from the user's PC.")
     args = ap.parse_args()
+    if not args.app_version and not args.no_zip:
+        die("pass --app-version (e.g. v2.4): it is written at the top of every run log so a user's logs show which build they run")
 
     ensure_pytool()
     ensure_pyruntime()
@@ -1089,6 +1106,7 @@ def main() -> None:
     reset_stage()
     stage_root()
     stage_backend_sources()
+    stamp_version(args.app_version, args.user_label)
     generate_bpk(args.user_label, args.proxy_token, args.direct)
     patch_config_fallbacks(args.direct)
     stage_pyruntime()
