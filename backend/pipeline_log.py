@@ -14,19 +14,38 @@ _root_handlers_installed = False
 _run_id_counter = itertools.count(1)
 
 
-def _install_root_handlers(path: Path) -> None:
-    """Attach handlers to the ROOT logger so every module's logging.getLogger(__name__) call
-    (DB errors, search/HTTP warnings, etc.) lands in the same file/terminal stream without
-    every call site having to be handed a logger explicitly."""
+_FMT = logging.Formatter("%(asctime)s  %(levelname)-7s %(name)s: %(message)s", datefmt="%H:%M:%S")
+
+_run_files: dict[int, logging.FileHandler] = {}
+_latest_run_id: int | None = None
+_files_lock = threading.Lock()
+
+
+class _RunFileRouter(logging.Handler):
+    """One log file per run: adapter records carry their run id and go to that run's file;
+    plain module records (search/DB warnings) carry none and go to the newest run's file."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        rid = getattr(record, "revamp_run_id", None)
+        target = _run_files.get(rid) if rid in _run_files else _run_files.get(_latest_run_id)
+        if target is not None:
+            try:
+                target.handle(record)
+            except Exception:
+                self.handleError(record)
+
+
+def _install_root_handlers() -> None:
+    """Attach handlers to the ROOT logger, once: one router handler that sends each record to
+    its own run's file, plus a terminal stream, so every module's logging.getLogger(__name__)
+    call (DB errors, search/HTTP warnings, etc.) is captured without every call site having
+    to be handed a logger explicitly."""
     global _root_handlers_installed
+    if _root_handlers_installed:
+        return
     root = logging.getLogger()
     root.setLevel(logging.INFO)
-
-    fmt = logging.Formatter("%(asctime)s  %(levelname)-7s %(name)s: %(message)s", datefmt="%H:%M:%S")
-
-    file_handler = logging.FileHandler(path, encoding="utf-8")
-    file_handler.setFormatter(fmt)
-    root.addHandler(file_handler)
+    root.addHandler(_RunFileRouter())
 
     if not _root_handlers_installed:
         # On Windows, sys.stdout's default encoding is the console codepage (cp1252 etc.), not
@@ -38,7 +57,7 @@ def _install_root_handlers(path: Path) -> None:
         if hasattr(sys.stdout, "reconfigure"):
             sys.stdout.reconfigure(errors="replace")
         stream_handler = logging.StreamHandler(sys.stdout)
-        stream_handler.setFormatter(fmt)
+        stream_handler.setFormatter(_FMT)
         root.addHandler(stream_handler)
         _install_crash_hooks()
         _root_handlers_installed = True
@@ -78,13 +97,29 @@ def new_run_logger(label: str = "run") -> tuple[logging.Logger, Path]:
     vanished entirely). A LoggerAdapter is a genuinely distinct object per call — unlike the base
     Logger, two adapters never alias each other — while still delegating to the one real Logger
     for actual writing, so every existing `logger.info(...)` call site keeps working unchanged.
+    Each run's records go only to its own file.
     """
+    global _latest_run_id
     LOG_DIR.mkdir(exist_ok=True)
     path = LOG_DIR / f"{datetime.now():%Y%m%d_%H%M%S}_{label}.log"
-    _install_root_handlers(path)
+    n = 2
+    while path.exists():  # two runs started in the same second must not share a file
+        path = LOG_DIR / f"{datetime.now():%Y%m%d_%H%M%S}_{label}-{n}.log"
+        n += 1
+    _install_root_handlers()
+    rid = next(_run_id_counter)
+    fh = logging.FileHandler(path, encoding="utf-8", delay=True)
+    fh.setFormatter(_FMT)
+    with _files_lock:
+        _run_files[rid] = fh
+        _latest_run_id = rid
+        # A closed append-mode FileHandler reopens on its next record, so an old run that logs
+        # again still reaches its own file while idle runs hold no open file.
+        for old_id in sorted(_run_files)[:-10]:
+            _run_files[old_id].close()
     base = logging.getLogger("revamp")
-    adapter = logging.LoggerAdapter(base, {"revamp_run_id": next(_run_id_counter)})
-    base.info(f"APP VERSION: {APP_VERSION}")
+    adapter = logging.LoggerAdapter(base, {"revamp_run_id": rid})
+    adapter.info(f"APP VERSION: {APP_VERSION}")
     return adapter, path
 
 
