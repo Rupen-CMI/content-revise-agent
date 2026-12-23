@@ -16,10 +16,15 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
+import httpx
+import trafilatura
+from bs4 import BeautifulSoup
+
 import config
 import external_reports
 import llm
 import prompts
+import reports
 from docx_io import Link, Paragraph, SourceArticle
 from pipeline_log import section
 
@@ -132,11 +137,64 @@ def host_names(clients: list[Client]) -> list[str]:
 
 # ------------------------------------------------------------------------------------------------ the client's own page
 
+def site_identity(html: str) -> str:
+    """The company's own words about itself on its homepage: the page title, the meta description (or og:description when there is
+    none) and the h1/h2 headlines, one per line; '' when the page has none. Pure."""
+    try:
+        soup = BeautifulSoup(html or "", "html.parser")  # lxml drops text of a <p> nested inside <h1>, which real banners use
+        title = _text(soup.title.get_text(" ", strip=True)) if soup.title else ""
+        desc = ""
+        for attrs in ({"name": "description"}, {"property": "og:description"}):
+            tag = soup.find("meta", attrs=attrs)
+            if tag and _text(tag.get("content")):
+                desc = _text(tag.get("content"))[:400]
+                break
+        heads, seen = [], {title.lower()}
+        for h in soup.find_all(["h1"]) + soup.find_all(["h2"]):
+            t = _text(h.get_text(" ", strip=True))[:160]
+            if len(t.split()) < 2 or t.lower() in seen:
+                continue
+            seen.add(t.lower())
+            heads.append(t)
+        lines = []
+        if title:
+            lines.append(f"Title: {title}")
+        if desc:
+            lines.append(f"Description: {desc}")
+        if heads:
+            lines.append("Headlines: " + " | ".join(heads[:8]))
+        return "\n".join(lines)
+    except Exception:
+        return ""
+
+
+def _read_home(url: str, logger: logging.Logger) -> str:
+    """The client's homepage as one block: its SITE IDENTITY lines first, then its body text. No minimum length (a homepage is short by
+    design); '' when it cannot be fetched. Never raises."""
+    try:
+        resp = httpx.get(url, headers=reports._BROWSER_HEADERS, timeout=20, follow_redirects=True)
+        resp.raise_for_status()
+        identity = site_identity(resp.text)
+        body = trafilatura.extract(resp.content, include_tables=True, favor_recall=True) or ""
+        logger.info(f"[client] homepage {url}: identity {identity!r:.200}")
+        if not identity and not body:
+            return ""
+        head = f"SITE IDENTITY (the company's homepage title, description and headlines):\n{identity}\n\n" if identity else ""
+        return f"{head}HOMEPAGE TEXT:\n{body[:_PAGE_CHARS]}"
+    except Exception as e:
+        logger.info(f"[client] homepage {url} could not be read: {e}")
+        return ""
+
+
 def _pages(client: Client, logger: logging.Logger) -> str:
     urls = list(dict.fromkeys(l["url"] for l in client.links))
-    roots = [f"{urlparse(u).scheme}://{urlparse(u).netloc}/" for u in urls]
+    roots = list(dict.fromkeys(f"{urlparse(u).scheme}://{urlparse(u).netloc}/" for u in urls))
     blocks = []
-    for u in list(dict.fromkeys(urls + roots))[:3]:
+    for root in roots[:1]:
+        text = _read_home(root, logger)
+        if text:
+            blocks.append(f"PAGE {root}:\n{text}")
+    for u in [u for u in urls if u not in roots][:2]:
         text = external_reports.read_page(u, logger)
         if text:
             blocks.append(f"PAGE {u}:\n{text[:_PAGE_CHARS]}")
@@ -165,6 +223,7 @@ def normalize_brief(raw, page_text: str, paragraph_text: str) -> dict:
     distance = distance if distance in _DISTANCES else "unknown"
     return {
         "name": name, "offer": offer, "category": _text(raw.get("category"))[:60],
+        "identity": _text(raw.get("identity"))[:120],
         "anchor_fit": fit, "anchor_note": _text(raw.get("anchor_note")) if fit in ("broader", "different") else "",
         "market_fit": distance, "bridge": _text(raw.get("bridge")) if distance in ("adjacent", "distant") else "",
     }

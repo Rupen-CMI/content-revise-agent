@@ -116,9 +116,11 @@ check("brief: a non-dict answer survives", clients.normalize_brief("nope", page,
 
 orig_read, orig_chat = external_reports.read_page, llm.chat_json
 external_reports.read_page = lambda url, logger: ""
+clients._read_home = lambda url, logger: ""
 c1, _ = clients.build_clients(art, [0])
 clients.run_briefs(c1, "Widget Market", LOG)
 check("brief: a page that cannot be read leaves no brief and a note for the editor", c1[0].brief is None and c1[0].notes and "could not be read" in c1[0].notes[0])
+clients._read_home = lambda url, logger: page
 external_reports.read_page = lambda url, logger: page
 seen_prompts = []
 calls = []
@@ -172,6 +174,7 @@ check("brief: a failed call leaves every client without a brief and each with a 
 no_call = []
 llm.chat_json = lambda system, user, **kw: no_call.append(1) or {}
 external_reports.read_page = lambda url, logger: ""
+clients._read_home = lambda url, logger: ""
 c7, _ = clients.build_clients(art, [0, 2])
 clients.run_briefs(c7, "Widget Market", LOG)
 check("brief: when no client's page can be read no call is made at all", not no_call and all(c.brief is None and c.notes for c in c7))

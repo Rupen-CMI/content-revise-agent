@@ -368,7 +368,10 @@ def _orient_client_brief(clients) -> str:
     for c in clients or []:
         b = c.brief
         if b:
-            lines.append(f"{c.id} ({c.host}): offers: {b.get('offer', '')}; kind of business: {b.get('category', '')}")
+            line = f"{c.id} ({c.host}): offers: {b.get('offer', '')}; kind of business: {b.get('category', '')}"
+            if b.get("identity"):
+                line += f"; describes itself as: {b['identity']}"
+            lines.append(line)
         else:
             lines.append(f"{c.id} ({c.host}): its pages could not be read")
     return "\n".join(lines) if lines else "(none)"
@@ -396,6 +399,9 @@ def run_orient(article: SourceArticle, sponsor: Paragraph, logger: logging.Logge
     orient["client_field"] = "same" if str(orient.get("client_field") or "").strip().lower() == "same" else "other"
     logger.info(f"[orient] client offer: {orient['client_offer']} (field: {orient['client_field']})")
     orient["candidate_markets"] = _bare_market_names(orient.get("candidate_markets"))
+    orient["identity_market"] = (_bare_market_names([m for m in [orient.get("identity_market")] if isinstance(m, str) and m.strip()]) or [""])[0]
+    if orient["identity_market"]:
+        logger.info(f"[orient] self-described market: {orient['identity_market']}")
     # Tiered suggested markets for the Step 1 UI (list 1 of 2; list 2 is the tiered CMI catalog).
     orient["suggested_markets"] = normalize_suggested_markets(orient)
     if config.MARKET_CHECK:

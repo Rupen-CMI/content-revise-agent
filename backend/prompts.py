@@ -61,15 +61,17 @@ PART 1: THE ARTICLE'S SUBJECT
 "topic_summary": one sentence naming the one product, service or technology the article spends most of its paragraphs on.
 - Judge by where the body spends its words, not by the title alone or the opening lines.
 - If the article covers several things, the subject is the one most of its paragraphs discuss.
-"client_offer": one sentence naming what the client's business sells, taken from the CLIENT BRIEF when it gives the offer: restate that offer (what the business sells), not the linked page's own subject. Without a brief, judge it from the linked site's name and address together with the client paragraph. The linked page's own subject may be only one step of buying from that business; name the business's products or services, not the page's subject. When several clients sell different things, give the offer of the first client in the CLIENT BRIEF.
+"client_offer": one sentence naming what the client's business sells, taken from the CLIENT BRIEF when it gives the offer; when the brief says what the company describes itself as, the offer is that whole business, in the company's own words: restate that offer (what the business sells), not the linked page's own subject. Without a brief, judge it from the linked site's name and address together with the client paragraph. The linked page's own subject may be only one step of buying from that business; name the business's products or services, not the page's subject. When several clients sell different things, give the offer of the first client in the CLIENT BRIEF.
 "client_field": "same" when the client's offer serves the same need or the same buyers as the article's subject, "other" when it does not.
 
 PART 2: THE POST'S MARKET
 "own_market": the market that sells what the client sells (the client_offer from Part 1), written "<Noun Phrase> Market". The post is built around the client's market; the article's subject does not decide it, even when the article is about something else.
-- Name the client's product or service itself, at the level the client sells it. A client selling one kind of product gets that product's market.
-- Never name the larger system, network or industry the client's offer belongs to. Broader markets go only in "candidate_markets" (Part 4), as backups.
+- When the CLIENT BRIEF says what the company describes itself as, the own_market is the market of that self-described category, named as a research firm would title a report on it (see "identity_market"): it covers the client's whole business, not one of its product lines and not the subject of the linked page or of the article.
+- Otherwise, name the client's product or service itself, at the level the client sells it. A client selling one kind of product gets that product's market.
+- Never name a larger system, network or industry than the one the client places itself in. Broader markets go only in "candidate_markets" (Part 4), as backups.
 - Never name the market of the article's subject when the client sells something else.
 - Only when the client's offer cannot be told at all (no brief, and neither the link addresses nor the client paragraph show what the business sells), name the market of the article's subject from Part 1 instead.
+"identity_market": the market of the company's self-described category from the CLIENT BRIEF, written "<Noun Phrase> Market" as a research firm would title a report on that category: the category's core words only, never a copy of the company's slogan. Leave out words that describe the company rather than the category (solutions, provider, company, leading, global, innovations, partner), and never join two categories with a slash or "and": pick the one the company leads with. An empty string when the brief gives no self-description.
 
 PART 3: SCOPE KEYWORDS
 "scope_keywords": 8-12 short phrases (1-4 words) in the own_market's own vocabulary: its segment names, product types and vendor types, the words a report's table of contents on that market would use.
@@ -80,7 +82,7 @@ PART 3: SCOPE KEYWORDS
 
 PART 4: CANDIDATE MARKETS (searched against CMI's report catalog)
 "candidate_markets": 6-10 market names, each written as a bare report title "<Noun Phrase> Market", in this order:
-  1. The own_market, exactly as written in Part 2.
+  1. The own_market, exactly as written in Part 2, then the identity_market when it differs.
   2. Two or three other names a research firm could give the same market: the spelled-out or abbreviated form, or another common word for the same product or service.
   3. One or two broader markets that contain the own_market.
   4. When the client's offer is a way of delivering a service or a technology applied to a field, the market of that field itself, besides the market of the delivery method.
@@ -125,7 +127,7 @@ Each has "keyword", "intent" and "why" (one short clause on what the reader want
 - "commercial_pricing": a cost, fee or pricing phrasing
 - "vendor_comparison": two real alternatives compared
 
-OUTPUT: a JSON object with the keys "topic_summary", "client_offer", "client_field", "own_market", "scope_keywords", "candidate_markets", "suggested_markets", "bridge_angle", "claims_to_back", "longtail_candidates"."""
+OUTPUT: a JSON object with the keys "topic_summary", "client_offer", "client_field", "own_market", "identity_market", "scope_keywords", "candidate_markets", "suggested_markets", "bridge_angle", "claims_to_back", "longtail_candidates"."""
 
 
 TIER_CATALOG_SYSTEM = """You are a senior editor at Coherent Market Insights (CMI). You place the firm's market research reports against the post's market so the most relevant reports are found first. Respond with JSON only."""
@@ -1225,20 +1227,22 @@ The post restates this paragraph in its own words and keeps every link. The link
 
 RULES
 1. "name": the company name as the pages write it; null when they give none.
-2. "offer": one sentence on what the client sells or does and for whom, in the pages' own terms; null when the pages do not state it.
-3. "category": the client's kind of business, two to five words, taken from the pages.
-4. "anchor_fit": set the linked words against the offer. "matches": they describe the offer. "broader": they name a wider category than the offer. "different": they name something other than the offer.
-5. "anchor_note": when "anchor_fit" is "broader" or "different", one sentence on what the linked words suggest and what the client really offers; otherwise an empty string.
-6. "market_fit": "close" when the offer serves buyers or providers in the post's market; "adjacent" when it serves a related field or the same buyers; "distant" when no direct connection exists.
-7. "bridge": when "market_fit" is "adjacent" or "distant", one sentence naming a connection true for a reader of the post and supported by the pages (a shared audience or task); otherwise an empty string.
-8. Use only the page text above. Never fill a gap from general knowledge or from what the paragraph claims about itself. A field the pages do not support is null or an empty string.
+2. "offer": one sentence on what the client's business as a whole sells or does and for whom, in the pages' own terms. When the page text holds a SITE IDENTITY block, that is how the company describes its whole business: the offer follows it first, and the subject of a linked article or blog post is only one example of what the business sells, never the offer itself. null when the pages do not state it.
+3. "category": the client's kind of business, two to five words, taken from the pages (from the SITE IDENTITY first, when given).
+4. "identity": the category the company names itself by in its SITE IDENTITY (title, description or headlines), two to six words copied from those lines; an empty string when no SITE IDENTITY is given or it names no category.
+5. "anchor_fit": set the linked words against the offer. "matches": they describe the offer. "broader": they name a wider category than the offer. "different": they name something other than the offer.
+6. "anchor_note": when "anchor_fit" is "broader" or "different", one sentence on what the linked words suggest and what the client really offers; otherwise an empty string.
+7. "market_fit": "close" when the offer serves buyers or providers in the post's market; "adjacent" when it serves a related field or the same buyers; "distant" when no direct connection exists.
+8. "bridge": when "market_fit" is "adjacent" or "distant", one sentence naming a connection true for a reader of the post and supported by the pages (a shared audience or task); otherwise an empty string.
+9. Use only the page text above. Never fill a gap from general knowledge or from what the paragraph claims about itself. A field the pages do not support is null or an empty string.
 
 TESTS BEFORE ANSWERING
 - Every statement in "name" and "offer" appears in the page text or follows from it directly.
 - No field came from general knowledge or from the paragraph's own claims.
+- "identity" is copied from the SITE IDENTITY lines, never taken from a linked article's subject.
 
 Return JSON in exactly this shape:
-{{"name": "<company name>" or null, "offer": "<one sentence>" or null, "category": "<kind of business>", "anchor_fit": "<matches|broader|different>", "anchor_note": "<one sentence or empty>", "market_fit": "<close|adjacent|distant>", "bridge": "<one sentence or empty>"}}"""
+{{"name": "<company name>" or null, "offer": "<one sentence>" or null, "category": "<kind of business>", "identity": "<self-described category or empty>", "anchor_fit": "<matches|broader|different>", "anchor_note": "<one sentence or empty>", "market_fit": "<close|adjacent|distant>", "bridge": "<one sentence or empty>"}}"""
 
 # All the clients of a post in ONE call (clients.run_briefs): the same purpose, method, tests and per-client shape as
 # CLIENT_BRIEF_USER (sliced from it, so the two can never drift), with each client's own paragraph, links and pages as one block and

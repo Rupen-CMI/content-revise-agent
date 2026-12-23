@@ -217,16 +217,53 @@ def _dedupe(names) -> list[str]:
     return out
 
 
+_SELF_WORDS = frozenset({"solution", "solutions", "provider", "providers", "company", "companies", "leading", "global",
+                         "innovation", "innovations", "partner", "partners"})
+
+
+def plain_variants(name: str) -> list[str]:
+    """Plainer forms of a self-described market name, for when the name as written is not published: each side of a slash or of
+    ' and ' taken alone, and every form with the words that describe a company rather than a category dropped. Pure; never returns
+    `name` itself; each result ends in ' Market'."""
+    core = re.sub(r"\s+markets?\s*$", "", name.strip(), flags=re.I).strip()
+    if not core:
+        return []
+    cores = [core]
+    words = core.split()
+    for i, w in enumerate(words):
+        if "/" in w:
+            for side in w.split("/"):
+                if side.strip():
+                    cores.append(" ".join(words[:i] + [side.strip()] + words[i + 1:]))
+            break
+    cores += [p.strip() for p in re.split(r"\s+and\s+", core, flags=re.I) if p.strip()]
+    parts = list(cores)
+    for c in parts:
+        cores.append(" ".join(w for w in c.split() if w.lower() not in _SELF_WORDS))
+    out, used = [], {name.strip().lower()}
+    for c in cores:
+        c = " ".join(c.split())
+        if not c:
+            continue
+        v = f"{c} Market"
+        if v.lower() not in used:
+            used.add(v.lower())
+            out.append(v)
+    return out[:4]
+
+
 def verify_orient(orient: dict, logger: logging.Logger) -> dict:
-    """Check the orient's market names against the rival firms' saved sitemaps. NEVER replaces the own market (the exact market of
-    what the client sells). When the own market is real, unpublished candidate names are dropped; when it is not, it is kept and the
+    """Check the orient's market names against the rival firms' saved sitemaps. Never replaces the own market (the exact market of
+    what the client sells) EXCEPT by the client's own self-described market (identity_market, or its plainer published form) when the own market is not a published name. When the own market is real, unpublished candidate names are dropped; when it is not, it is kept and the
     closest published names are added as alternatives. Never raises: on any failure the orient is returned unchanged."""
     try:
         own = str(orient.get("own_market") or "").strip()
         cands = [c for c in (orient.get("candidate_markets") or []) if isinstance(c, str)]
         tiers = [t for k in ("tier1", "tier2", "tier3") for t in ((orient.get("suggested_markets") or {}).get(k) or [])
                  if isinstance(t, str)] if isinstance(orient.get("suggested_markets"), dict) else []
-        names = _dedupe([own] + cands + tiers)[:_MAX_NAMES]
+        identity = str(orient.get("identity_market") or "").strip()
+        variants = plain_variants(identity) if identity else []
+        names = _dedupe([own, identity] + variants + cands + tiers)[:_MAX_NAMES]
         if not names:
             return orient
         if not _get_index(logger):
@@ -243,6 +280,21 @@ def verify_orient(orient: dict, logger: logging.Logger) -> dict:
         own_real = bool(own) and own in real
         info = {"checked": counts, "own_market_real": own_real, "replaced": ""}
         orient["market_check"] = info
+        identity_pick = next((n for n in [identity] + variants if n and n in real), "")
+        if not own_real and identity_pick and identity_pick.lower() != own.lower():
+            logger.info(f"[market-check] own market {own!r} is not a published name; the client's self-described market {identity_pick!r} is ({counts[identity_pick]} firms): used as the own market")
+            orient["own_market"] = identity_pick
+            orient["identity_market"] = identity_pick
+            orient["candidate_markets"] = _dedupe([identity_pick] + cands)
+            sm = orient.get("suggested_markets")
+            if isinstance(sm, dict):
+                sm["tier1"] = _dedupe([identity_pick] + [t for t in (sm.get("tier1") or []) if isinstance(t, str)])[:3]
+                for k in ("tier2", "tier3"):
+                    if isinstance(sm.get(k), list):
+                        sm[k] = [t for t in sm[k] if not (isinstance(t, str) and t.strip().lower() == identity_pick.lower())]
+            info["replaced"] = own
+            info["own_market_real"] = True
+            return orient
         if own_real:
             if len(real) >= 3:
                 orient["candidate_markets"] = [c for c in cands if c in real or c.lower() == own.lower()]
