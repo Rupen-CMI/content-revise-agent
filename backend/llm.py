@@ -34,6 +34,10 @@ class LLMError(RuntimeError):
     pass
 
 
+class LLMTimeout(LLMError):
+    """The model did not answer within the call's timeout."""
+
+
 # ---------------------------------------------------------------- cost tracking (logs only)
 #
 # $/1M tokens, confirmed live for THIS account on 2026-10-12: config.LLM_MODEL is "deepseek-chat",
@@ -209,6 +213,7 @@ def chat_json(
     system: str, user: str, *, temperature: float = 0.3, retries: int = 2,
     call_name: str = "call", logger: logging.Logger = _null_logger, max_tokens: int | None = None,
     reasoning_effort: str = "", timeout_s: float | None = None,
+    retry_timeouts: bool = True,
 ) -> dict:
     logger.info(f"--- LLM call: {call_name} (model={LLM_MODEL}, temperature={temperature}, reasoning_effort={reasoning_effort or 'off'}) ---")
     logger.info(f"[{call_name}] SYSTEM PROMPT:\n{system}")
@@ -229,11 +234,11 @@ def chat_json(
                 **({"reasoning_effort": reasoning_effort} if reasoning_effort else {}),
             )
         except APITimeoutError as e:
-            # A stalled connection is a transport problem, not a bad answer: ask again (the same request) before giving up.
+            # A stalled connection is a transport problem, not a bad answer: ask again (the same request) unless the caller opts out.
             logger.error(f"[{call_name}] request to {LLM_BASE_URL} timed out after {timeout_s or LLM_TIMEOUT_S}s (attempt {attempt + 1}): {e}")
-            if attempt < retries:
+            if retry_timeouts and attempt < retries:
                 continue
-            raise LLMError(f"'{call_name}' call to the model timed out after {timeout_s or LLM_TIMEOUT_S}s, {attempt + 1} times") from e
+            raise LLMTimeout(f"'{call_name}' call to the model timed out after {timeout_s or LLM_TIMEOUT_S}s, {attempt + 1} times") from e
         except APIStatusError as e:
             logger.error(f"[{call_name}] model server returned HTTP {e.status_code} (attempt {attempt + 1}): {e}", exc_info=True)
             if attempt < retries and _status_retryable(e):

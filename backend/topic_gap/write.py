@@ -348,10 +348,18 @@ def retitle(title: str, basis: list, market_name: str, inp, topics: list[dict], 
 def run_write(market_name, report, inp, topics, sponsor, logger, growth=None, article_text: str = "") -> dict:
     prompt = build_prompt(market_name, report, inp, topics, sponsor, growth=growth)
     has_snapshot = _has_snapshot(inp)
-    written = llm.chat_json(WRITE_TOPIC_SYSTEM, prompt, temperature=0.3, call_name="write_topics", logger=logger,
-                            max_tokens=100000 if config.WRITE_REASONING_EFFORT else 9000,
-                            reasoning_effort=config.WRITE_REASONING_EFFORT,
-                            timeout_s=config.TOPIC_LLM_TIMEOUT_S if config.WRITE_REASONING_EFFORT else None)
+    try:
+        written = llm.chat_json(WRITE_TOPIC_SYSTEM, prompt, temperature=0.3, call_name="write_topics", logger=logger,
+                                max_tokens=100000 if config.WRITE_REASONING_EFFORT else 9000,
+                                reasoning_effort=config.WRITE_REASONING_EFFORT,
+                                timeout_s=config.WRITE_THINK_TIMEOUT_S if config.WRITE_REASONING_EFFORT else None,
+                                retry_timeouts=not config.WRITE_REASONING_EFFORT)
+    except llm.LLMTimeout:
+        if not config.WRITE_REASONING_EFFORT:
+            raise
+        logger.warning(f"[write_topics] the thinking write took over {config.WRITE_THINK_TIMEOUT_S:.0f}s; it is asked again with thinking off")
+        written = llm.chat_json(WRITE_TOPIC_SYSTEM, prompt, temperature=0.3, call_name="write_topics_nothink", logger=logger,
+                                max_tokens=9000)
     sections: list[dict] = []
     used: dict[str, list] = {}
 
