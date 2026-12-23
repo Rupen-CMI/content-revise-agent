@@ -190,6 +190,48 @@ kept_ids = content_rules.evidence_cited_ids(
 check("the kept sentences still cite their own evidence (W22, W12, W3 among them)",
       {"W22", "W12", "W3"} <= kept_ids, str(sorted(kept_ids)))
 
+# ---- different facts that share a figure are not repeats of each other ---------------------------------
+
+SHARED_ITEMS = {
+    "S1": {"id": "S1", "kind": "evidence", "source": "Reuters, 2026-06",
+           "text": "Washington imposed an initial 15% levy on imported charger components in the summer of 2025."},
+    "S2": {"id": "S2", "kind": "evidence", "source": "Bloomberg, 2026-07",
+           "text": "A trade deal between Brussels and Tokyo locked in duties of 15% on imported battery modules."},
+}
+S1_SENT = "Washington imposed an initial 15% levy on imported charger components in the summer of 2025, Reuters reported."
+S2_SENT = "A trade deal between Brussels and Tokyo locked in duties of 15% on imported battery modules, Bloomberg reported."
+
+
+def shared_inp() -> SimpleNamespace:
+    return SimpleNamespace(market_name=MARKET, items=copy.deepcopy(SHARED_ITEMS))
+
+
+two_facts = [
+    {"heading": "Trends", "sop": ["trends"], "paragraphs": [S1_SENT]},
+    {"heading": "Sub-Segment Analysis", "sop": ["subsegment"], "paragraphs": [S2_SENT]},
+]
+out = writer.strip_repeat_figures(copy.deepcopy(two_facts), shared_inp(), LOG)
+check("two different facts that both carry 15% each keep their own sentence",
+      [s["paragraphs"] for s in out] == [[S1_SENT], [S2_SENT]], str([s["paragraphs"] for s in out]))
+
+same_fact = [
+    {"heading": "Trends", "sop": ["trends"], "paragraphs": [S1_SENT]},
+    {"heading": "Sub-Segment Analysis", "sop": ["subsegment"], "paragraphs": [S2_SENT,
+        "The initial 15% levy Washington imposed on imported charger components in 2025 still weighs on buyers."]},
+]
+out = writer.strip_repeat_figures(copy.deepcopy(same_fact), shared_inp(), LOG)
+check("the same single fact's figure restated in a later sentence is still removed",
+      out[1]["paragraphs"] == [S2_SENT], str(out[1]["paragraphs"]))
+
+vague = [
+    {"heading": "Trends", "sop": ["trends"], "paragraphs": [S1_SENT]},
+    {"heading": "Sub-Segment Analysis", "sop": ["subsegment"], "paragraphs": [S2_SENT,
+        "Tariffs of 15% are widely expected to raise prices for buyers."]},
+]
+out = writer.strip_repeat_figures(copy.deepcopy(vague), shared_inp(), LOG)
+check("a shared figure in a sentence that cites neither fact clearly is kept (cannot be attributed)",
+      any("Tariffs of 15%" in p for p in out[1]["paragraphs"]), str(out[1]["paragraphs"]))
+
 print()
 if FAILURES:
     print(f"{len(FAILURES)} FAILURE(S): {FAILURES}")

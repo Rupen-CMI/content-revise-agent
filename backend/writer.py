@@ -897,7 +897,8 @@ def _figure_keys(text: str) -> set[tuple[str, str]]:
     different figures. A full date's day is dropped first and a year is never a figure; a bare small
     integer is a count and returns nothing (see _FIGURE_RE), a bare four-digit-plus number takes the word
     that follows it as its unit."""
-    text = re.sub(r"\b\d{1,2}, 20\d{2}\b", " ", text or "")
+    import checks
+    text = checks.drop_date_days(text)
     out: set[tuple[str, str]] = set()
     for m in _FIGURE_RE.finditer(text):
         value = m.group("num").replace(",", "").rstrip(".")
@@ -919,23 +920,44 @@ def strip_repeat_figures(sections: list[dict], inp: planning.PlanInputs, logger:
     strip_meta_sentences: a sentence that repeats a FIGURE already printed in an earlier sentence goes (no source is named in the
     post, so a repeat can never be excused by a name). A figure's identity is its value with its unit (_figure_keys), so only the
     same figure FROM THE SAME FACT/SOURCE repeats, never two unrelated facts' counts that share bare digits. Years never count.
+    Identity is (value, unit) AND the fact it comes from: a figure that two facts share is attributed by the sentence's citation
+    (content_rules._sentence_citations), and a sentence that can't be attributed is never removed as a repeat (found live: a
+    different fact's "15%" or "150 kW" was deleted as a repeat of the first fact's).
     And like strip_repeat_evidence, the strip never takes a section's evidence wholesale: when the removals would leave the section
     without its every evidence citation, they stay for the checks to report (found live: the strip left a U.S. section at 68 words
     by deleting its own evidence sentences)."""
     if inp is None:
         return sections
-    owned: dict[tuple[str, str], str] = {}      # figure (value, unit) -> its outside source
+    owners: dict[tuple[str, str], set[str]] = {}    # figure (value, unit) -> ids of the outside facts that state it
     for i in inp.items.values():
         if i["kind"] not in ("size", "forecast", "cagr", "evidence") or i.get("source") in ("", "CMI report"):
             continue
-        src = i.get("source") or ""
         # Ownership uses digits only: a spelled small number ("two") is prose, not an identifying figure.
         for n in _figure_keys(i["text"]) | _figure_keys(i.get("detail", "")):
-            owned.setdefault(n, src)
-    if not owned:
+            owners.setdefault(n, set()).add(i["id"])
+    if not owners:
         return sections
     items = [{"id": i["id"], "fact": i["text"]} for i in inp.items.values() if i["kind"] == "evidence"]
-    printed: set[tuple[str, str]] = set()       # figures printed anywhere in the market block so far
+    facts_of, own = content_rules._fact_stems(items, inp.market_name)
+
+    def resolve(sent: str) -> dict[tuple[str, str], set[str]]:
+        """Each owned figure the sentence states -> the fact(s) it is stated from: the only owner, or when facts share the
+        figure the owners the sentence cites. A figure that can't be attributed is left out (never a repeat)."""
+        out: dict[tuple[str, str], set[str]] = {}
+        cited: set[str] | None = None
+        for n in _figure_keys(sent):
+            if n not in owners:
+                continue
+            if len(owners[n]) == 1:
+                out[n] = set(owners[n])
+                continue
+            if cited is None:
+                cited = set(content_rules._sentence_citations(sent, items, facts_of, own))
+            if owners[n] & cited:
+                out[n] = owners[n] & cited
+        return out
+
+    printed: set[tuple[tuple[str, str], str]] = set()   # (figure, fact id) pairs printed anywhere in the market block so far
     for s in sections:
         if not s.get("sop") or s["sop"][0] not in planning.BODY_TAGS:
             continue    # the opening and the transition state no market figures (write prompt rule)
@@ -948,13 +970,13 @@ def strip_repeat_figures(sections: list[dict], inp: planning.PlanInputs, logger:
                 kept = [x for x in _SENTENCE_SPLIT_RE.split(line) if x.strip()]
                 good, gone, gone_ix = [], [], set()
                 for si, sent in enumerate(kept):
-                    strong = _figure_keys(sent)
-                    if any(n in printed for n in strong):
+                    strong = resolve(sent)
+                    if any(ids and all((n, fid) in printed for fid in ids) for n, ids in strong.items()):
                         gone.append(sent)
                         gone_ix.add(si)
                         continue
                     good.append(sent)
-                    printed.update(n for n in strong if n in owned)
+                    printed.update((n, fid) for n, ids in strong.items() for fid in ids)
                 if gone_ix:       # a sentence that refers to a removed one goes with it
                     kept_after = _drop_orphans(kept, gone_ix)
                     gone += [x for x in good if x not in kept_after]
@@ -969,11 +991,12 @@ def strip_repeat_figures(sections: list[dict], inp: planning.PlanInputs, logger:
             logger.warning(f"[write] the {label} section keeps {len(gone_all)} sentence(s) that repeat figures printed "
                            "earlier: removing them would take the section's every evidence citation, so they stay "
                            "for the checks to report")
-            printed |= {n for sent in gone_all for n in _figure_keys(sent) if n in owned}   # they stay, so they are printed
+            printed |= {(n, fid) for sent in gone_all for n, ids in resolve(sent).items() for fid in ids}   # they stay, so they are printed
             continue
         if gone_all:
-            logged = "; ".join(f"{n[0]} ({owned[n]} printed earlier)" for n in
-                               sorted({n for sent in gone_all for n in _figure_keys(sent) if n in owned}))
+            logged = "; ".join(f"{n[0]} ({fid} printed earlier)" for n, fid in sorted(
+                {(n, fid) for sent in gone_all for n, ids in resolve(sent).items() for fid in ids
+                 if (n, fid) in printed}))
             logger.info(f"[write] removed {len(gone_all)} repeat-figure sentence(s) from {label} — {logged}: "
                         + " | ".join(x[:110] for x in gone_all))
             s["paragraphs"] = paragraphs

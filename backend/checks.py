@@ -1204,13 +1204,30 @@ def _is_market_section(s: dict) -> bool:
     return bool(s.get("sop")) and s["sop"][0] in planning.BODY_TAGS
 
 
+_MONTH = (r"(?:January|February|March|April|May|June|July|August|September|October|November|December"
+          r"|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept|Sep|Oct|Nov|Dec)\.?")
+# A day of month in the three shapes a date is written: "15, 2026", "15th of September", "September 15th". The month
+# name is capitalised on purpose, so the verb "may" never matches; "March 15%" and "June 1,500" are figures, not dates.
+_DATE_DAY_RE = re.compile(
+    r"\b\d{1,2}, (?=20\d{2}\b)"
+    rf"|\b\d{{1,2}}(?:st|nd|rd|th)?\s+(?:of\s+)?(?={_MONTH}\b)"
+    rf"|(?P<month>\b{_MONTH} )\d{{1,2}}(?:st|nd|rd|th)?\b(?![\d%]|\.\d|,\d)"
+)
+
+
+def drop_date_days(text: str) -> str:
+    """`text` without the day number of any date, in either order ("September 18, 2026", "18 September 2026",
+    "18th of September", "September 18th"); the month and year stay. A day-of-month is calendar context the same way a
+    year is, never a figure whose identity a sentence must carry."""
+    return _DATE_DAY_RE.sub(lambda m: m.group("month") or "", text or "")
+
+
 def _fact_numbers(text: str) -> set[str]:
     """facts._numbers, normalized numeric tokens ('561.7', '6.4') — imported lazily (see block comment).
-    A full date's day ("September 15, 2026") is dropped first: a day-of-month is calendar context the
-    same way a year is, never a figure whose identity a sentence must carry."""
+    A date's day ("September 15, 2026" or "15 September 2026") is dropped first (drop_date_days): a
+    day-of-month is calendar context the same way a year is, never a figure whose identity a sentence must carry."""
     import facts
-    text = re.sub(r"\b\d{1,2}, 20\d{2}\b", " ", text or "")
-    return set(facts._numbers(text))
+    return set(facts._numbers(drop_date_days(text)))
 
 
 def _fact_numbers_with_words(text: str) -> set[str]:
@@ -1218,8 +1235,7 @@ def _fact_numbers_with_words(text: str) -> set[str]:
     place a FACT's own text/detail/source builds the reference set. Never applied to a draft sentence: a draft's
     spelled "three trends" is prose, not a figure it must trace."""
     import facts
-    text = re.sub(r"\b\d{1,2}, 20\d{2}\b", " ", text or "")
-    return set(facts.fact_numbers(text))
+    return set(facts.fact_numbers(drop_date_days(text)))   # a date's day is dropped in either order
 
 
 def item_numbers(item: dict) -> set[str]:

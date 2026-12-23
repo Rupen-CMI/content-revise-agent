@@ -1061,6 +1061,15 @@ check("repetition: the same pair is flagged without own terms",
       len(content_rules.repeated_point_problems(_CATEGORY_REPEAT)) == 1)
 
 
+# ------------------------------------------------------------------ a date's day is not a figure
+
+for _d in ("public comments are due by 18 September 2026", "public comments are due by September 18, 2026",
+           "public comments are due on 18th of September", "public comments are due on September 18"):
+    check(f"date day: {_d!r} carries no 18", "18" not in checks._fact_numbers(_d), str(checks._fact_numbers(_d)))
+check("date day: 'March 15%' stays a figure", "15" in checks._fact_numbers("prices rose in March 15% year on year"))
+check("date day: 'June 1,500 units' stays a figure", "1500" in checks._fact_numbers("June 1,500 units"))
+
+
 # ------------------------------------------------------------------ summary
 
 print()
