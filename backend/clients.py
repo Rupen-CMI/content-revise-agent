@@ -25,6 +25,7 @@ import external_reports
 import llm
 import prompts
 import reports
+import search
 from docx_io import Link, Paragraph, SourceArticle
 from pipeline_log import section
 
@@ -168,9 +169,55 @@ def site_identity(html: str) -> str:
         return ""
 
 
+def listing_identity(hits, host: str) -> str:
+    """What a search engine lists for the client's own site: the title and description of up to 3 results on that very host
+    (the homepage first), one 'Search listing:' line each; '' when none is on the host. Pure."""
+    try:
+        def bare(h: str) -> str:
+            h = (h or "").lower()
+            return h[4:] if h.startswith("www.") else h
+
+        want = bare(host)
+        kept = [h for h in hits if bare(urlparse(h.url).netloc) == want]
+        kept.sort(key=lambda h: 0 if urlparse(h.url).path in ("", "/") else 1)
+        lines, seen = [], set()
+        for h in kept:
+            title = _text(h.title)
+            if not title or title.lower() in seen:
+                continue
+            seen.add(title.lower())
+            snippet = _text(h.snippet)[:300]
+            lines.append(f"Search listing: {title} — {snippet}" if snippet else f"Search listing: {title}")
+            if len(lines) == 3:
+                break
+        return "\n".join(lines)
+    except Exception:
+        return ""
+
+
+def _search_identity(url: str, logger: logging.Logger) -> str:
+    """When the homepage refuses the agent: its self-description from a search engine's listing of the site. '' when nothing on the
+    site is listed. Never raises."""
+    try:
+        host = urlparse(url).netloc
+        host = host[4:] if host.lower().startswith("www.") else host
+        hits = search.run_text_searches([f"site:{host}", host], logger)
+        lines = listing_identity(hits, host)
+        if lines:
+            logger.info(f"[client] homepage {url} unreadable; search listing used: {lines!r:.200}")
+            return ("SITE IDENTITY (the company's homepage could not be read; these are its own pages' titles and descriptions "
+                    "as a search engine lists them):\n" + lines)
+        logger.info(f"[client] homepage {url} unreadable and no search listing of {host} found")
+        return ""
+    except Exception as e:
+        logger.info(f"[client] homepage {url} unreadable; search listing failed: {e}")
+        return ""
+
+
 def _read_home(url: str, logger: logging.Logger) -> str:
     """The client's homepage as one block: its SITE IDENTITY lines first, then its body text. No minimum length (a homepage is short by
-    design); '' when it cannot be fetched. Never raises."""
+    design). When it cannot be fetched (refused, server error, dropped connection) or has no text, falls back to a search engine's
+    listing of the site; '' when that finds nothing. Never raises."""
     try:
         resp = httpx.get(url, headers=reports._BROWSER_HEADERS, timeout=20, follow_redirects=True)
         resp.raise_for_status()
@@ -178,12 +225,12 @@ def _read_home(url: str, logger: logging.Logger) -> str:
         body = trafilatura.extract(resp.content, include_tables=True, favor_recall=True) or ""
         logger.info(f"[client] homepage {url}: identity {identity!r:.200}")
         if not identity and not body:
-            return ""
+            return _search_identity(url, logger)
         head = f"SITE IDENTITY (the company's homepage title, description and headlines):\n{identity}\n\n" if identity else ""
         return f"{head}HOMEPAGE TEXT:\n{body[:_PAGE_CHARS]}"
     except Exception as e:
         logger.info(f"[client] homepage {url} could not be read: {e}")
-        return ""
+        return _search_identity(url, logger)
 
 
 def _pages(client: Client, logger: logging.Logger) -> str:

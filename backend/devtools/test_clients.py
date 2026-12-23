@@ -453,6 +453,18 @@ for txt, want in [("Online fax services cost less", False), ("Fax.xyz offers pla
     check(f"naming: {txt!r} -> flagged={want}", bool(got) == want, str(got))
     check(f"naming_hosts: {txt!r} -> flagged={want}", bool(clients.naming_hosts(txt, fx)) == want)
 
+# ---- search-listing fallback for a homepage that refuses the agent
+import types  # noqa: E402
+
+H = lambda title, snippet, url: types.SimpleNamespace(title=title, snippet=snippet, url=url)
+listed = clients.listing_identity([H("Acme Law | About", "Our team.", "https://www.acme-law.com/about"),
+                                   H("Other Co", "Not it.", "https://other.com/x"),
+                                   H("Acme Law", "Family law firm.", "https://acme-law.com/")], "acme-law.com")
+lines = listed.splitlines()
+check("listing: two lines for the two results on the host, the homepage first, none from another host",
+      len(lines) == 2 and lines[0].startswith("Search listing: Acme Law —") and "other.com" not in listed.lower() and "Other Co" not in listed, listed)
+check("listing: no result on the host gives ''", clients.listing_identity([H("Other Co", "x", "https://other.com/")], "acme-law.com") == "")
+
 print()
 if FAILURES:
     print(f"{len(FAILURES)} FAILURE(S): {FAILURES}")
