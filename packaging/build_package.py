@@ -405,7 +405,8 @@ def ensure_build_venv() -> Path:
             if re.split(r"[<>=!\[\s]", r, maxsplit=1)[0].lower().replace("_", "-") not in VENV_SKIP]
     if not reqs:
         die("build venv requirement list is empty")
-    marker = BUILD / ".venv_deps_done"
+    # inside the venv, so a recreated venv always gets its packages
+    marker = BUILD_VENV / ".deps_done"
     want = hashlib.sha256("\n".join(reqs).encode("utf-8")).hexdigest()
     if not marker.is_file() or marker.read_text().strip() != want:
         log("installing build venv dependencies ...")
