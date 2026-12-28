@@ -214,10 +214,34 @@ def _search_identity(url: str, logger: logging.Logger) -> str:
         return ""
 
 
+def _browser_text(url: str, logger: logging.Logger) -> tuple[str, str]:
+    """(identity, body) of a page read in the agent's browser, for sites that refuse plain fetches; ('', '') when it does not open."""
+    from topic_gap import browser_rivals   # imported here: the browser stack is only needed when a site refuses the agent
+    html = browser_rivals.page_html(url, logger)
+    if not html:
+        return "", ""
+    return site_identity(html), trafilatura.extract(html, include_tables=True, favor_recall=True) or ""
+
+
 def _read_home(url: str, logger: logging.Logger) -> str:
     """The client's homepage as one block: its SITE IDENTITY lines first, then its body text. No minimum length (a homepage is short by
-    design). When it cannot be fetched (refused, server error, dropped connection) or has no text, falls back to a search engine's
-    listing of the site; '' when that finds nothing. Never raises."""
+    design). When it cannot be fetched (refused, server error, dropped connection) or has no text, it is read in the agent's browser,
+    and failing that a search engine's listing of the site is used; '' when that finds nothing. Never raises."""
+    def block(identity: str, body: str) -> str:
+        head = f"SITE IDENTITY (the company's homepage title, description and headlines):\n{identity}\n\n" if identity else ""
+        return f"{head}HOMEPAGE TEXT:\n{body[:_PAGE_CHARS]}"
+
+    def refused() -> str:
+        try:
+            identity, body = _browser_text(url, logger)
+        except Exception as e:
+            logger.info(f"[client] homepage {url} could not be read in the browser: {e}")
+            identity, body = "", ""
+        if identity or body:
+            logger.info(f"[client] homepage {url} read in the browser: identity {identity!r:.200}")
+            return block(identity, body)
+        return _search_identity(url, logger)
+
     try:
         resp = httpx.get(url, headers=reports._BROWSER_HEADERS, timeout=20, follow_redirects=True)
         resp.raise_for_status()
@@ -225,12 +249,11 @@ def _read_home(url: str, logger: logging.Logger) -> str:
         body = trafilatura.extract(resp.content, include_tables=True, favor_recall=True) or ""
         logger.info(f"[client] homepage {url}: identity {identity!r:.200}")
         if not identity and not body:
-            return _search_identity(url, logger)
-        head = f"SITE IDENTITY (the company's homepage title, description and headlines):\n{identity}\n\n" if identity else ""
-        return f"{head}HOMEPAGE TEXT:\n{body[:_PAGE_CHARS]}"
+            return refused()
+        return block(identity, body)
     except Exception as e:
         logger.info(f"[client] homepage {url} could not be read: {e}")
-        return _search_identity(url, logger)
+        return refused()
 
 
 def _pages(client: Client, logger: logging.Logger) -> str:
@@ -243,6 +266,10 @@ def _pages(client: Client, logger: logging.Logger) -> str:
             blocks.append(f"PAGE {root}:\n{text}")
     for u in [u for u in urls if u not in roots][:2]:
         text = external_reports.read_page(u, logger)
+        if not text:
+            text = _browser_text(u, logger)[1]
+            if text:
+                logger.info(f"[client] {u} read in the browser")
         if text:
             blocks.append(f"PAGE {u}:\n{text[:_PAGE_CHARS]}")
     return "\n\n".join(blocks)

@@ -2,6 +2,7 @@
 import json
 import random
 import re
+import threading
 import time
 from collections import deque
 from urllib.parse import urlparse
@@ -181,3 +182,41 @@ def find_pages(core, logger, hosts=None) -> list[dict] | None:
         finally:
             ctx.close()
     return pages if reached else None
+
+
+_PAGE_LOCK = threading.Lock()   # one browser at a time: the persistent profile cannot be opened twice
+_HTML_CACHE: dict[str, tuple[float, str]] = {}
+
+
+def page_html(url: str, logger) -> str:
+    """The page's HTML as a real browser sees it, once any bot-check screen has cleared; '' when it does not open. For sites that
+    refuse plain fetches. Never raises."""
+    if config.TOPIC_FROZEN:
+        return ""
+    cached = _HTML_CACHE.get(url)
+    if cached and time.time() - cached[0] < 1800:
+        return cached[1]
+    try:
+        from patchright.sync_api import sync_playwright
+    except Exception as e:
+        logger.info(f"[browser] {url}: browser unavailable: {e}")
+        return ""
+    try:
+        with _PAGE_LOCK:
+            with sync_playwright() as pw:
+                ctx = _launch(pw)
+                try:
+                    page = ctx.pages[0] if ctx.pages else ctx.new_page()
+                    if not _open(page, url):
+                        logger.info(f"[browser] {url}: the page did not open or its bot check did not clear")
+                        return ""
+                    page.wait_for_timeout(1500)
+                    html = page.content()
+                finally:
+                    ctx.close()
+    except Exception as e:
+        logger.info(f"[browser] {url}: {e}")
+        return ""
+    _HTML_CACHE[url] = (time.time(), html)
+    logger.info(f"[browser] {url}: opened in the browser ({len(html)} chars of HTML)")
+    return html
