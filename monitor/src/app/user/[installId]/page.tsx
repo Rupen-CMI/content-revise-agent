@@ -5,11 +5,13 @@ import { requireAdminPage } from "@/lib/auth";
 import { publicError } from "@/lib/errors";
 import { getMoney } from "@/lib/money";
 import {
+  installSpend,
   userLabel,
   userLocations,
   userNames,
   userRuns,
   type InstallNames,
+  type InstallSpend,
   type LocationRow,
   type RunRow,
 } from "@/lib/events";
@@ -31,21 +33,16 @@ export default async function UserPage({
   let locations: LocationRow[] = [];
   let label = "";
   let names: InstallNames = { current: "", previous: "" };
-  let totalCost = 0;
-  let totalTokens = 0;
+  let spend: InstallSpend = { total_cost: 0, total_tokens: 0, direct_cost: 0, failed_24h: 0 };
   let error: string | null = null;
   try {
-    [runs, locations, label, names] = await Promise.all([
+    [runs, locations, label, names, spend] = await Promise.all([
       userRuns(installId),
       userLocations(installId),
       userLabel(installId),
       userNames(installId),
+      installSpend(installId),
     ]);
-    totalCost = runs.reduce((sum, r) => sum + (r.cost_usd ?? 0), 0);
-    totalTokens = runs.reduce(
-      (sum, r) => sum + (r.prompt_tokens ?? 0) + (r.completion_tokens ?? 0),
-      0,
-    );
   } catch (e) {
     error = publicError(e);
   }
@@ -70,8 +67,13 @@ export default async function UserPage({
             <p className="sub">
               {names.previous ? <>Previously “{names.previous}” · </> : null}
               {label && names.current && label !== names.current ? <>Issued to {label} · </> : null}
-              {runs.length} run{runs.length === 1 ? "" : "s"} · {fmtCost(totalCost, money)} total ·{" "}
-              {fmtTokens(totalTokens)} tokens
+              {runs.length === 100 ? "latest 100 runs" : `${runs.length} run${runs.length === 1 ? "" : "s"}`} ·{" "}
+              {fmtCost(spend.total_cost, money)} total ·{" "}
+              {fmtTokens(spend.total_tokens)} tokens
+              {spend.direct_cost > 0 ? <> · {fmtCost(spend.direct_cost, money)} direct</> : null}
+              {spend.failed_24h > 0 ? (
+                <> · {spend.failed_24h} failed call{spend.failed_24h === 1 ? "" : "s"} in 24h</>
+              ) : null}
             </p>
             <CurrencyNote ctx={ctx} />
           </div>

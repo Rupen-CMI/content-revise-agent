@@ -2,21 +2,21 @@ import { SYMBOL, type Currency } from "./currency";
 import type { DailyCost } from "./events";
 
 export interface ChartPoint {
-  day: string; // YYYY-MM-DD (UTC)
+  day: string; // YYYY-MM-DD (India day)
   cost: number;
   runs: number;
 }
 
 const DAY_MS = 86_400_000;
 
-/** One point per UTC day for the last `days` days, ending today: days without runs become zeros so the
- * x-axis is continuous instead of squeezing the active days together. */
-export function fillDays(data: DailyCost[], days = 30, now: Date = new Date()): ChartPoint[] {
+/** One point per day from `from` to `to`, inclusive: days without spend become zeros so the x-axis is
+ * continuous instead of squeezing the active days together. */
+export function fillRange(data: DailyCost[], from: string, to: string): ChartPoint[] {
   const byDay = new Map(data.map((d) => [d.day, d]));
-  const end = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const end = Date.parse(`${to}T00:00:00Z`);
   const out: ChartPoint[] = [];
-  for (let i = days - 1; i >= 0; i--) {
-    const day = new Date(end - i * DAY_MS).toISOString().slice(0, 10);
+  for (let t = Date.parse(`${from}T00:00:00Z`); t <= end; t += DAY_MS) {
+    const day = new Date(t).toISOString().slice(0, 10);
     const hit = byDay.get(day);
     out.push({ day, cost: Number(hit?.cost ?? 0), runs: Number(hit?.runs ?? 0) });
   }

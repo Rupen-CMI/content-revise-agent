@@ -1,7 +1,9 @@
 // DEMO DATA for looking at the dashboard without a database (`npm run demo`).
 // Hard-disabled in production builds: it needs MONITOR_DEMO=1 AND NODE_ENV !== "production",
 // and `next build`/Vercel always run with NODE_ENV=production, so this can never serve fake data live.
-import type { DailyCost, InstallRow, LocationRow, RunRow, Stats } from "./events";
+import type { FailedCallRow, InstallRow, InstallSpend, LocationRow, RunRow, Selection, Stats } from "./events";
+import { inRange, istDay, type DayRange } from "./filters";
+import type { LedgerRow } from "./ledger";
 import type { TokenListRow } from "./tokens";
 
 export function demoEnabled(): boolean {
@@ -36,6 +38,10 @@ function rng(seed: number) {
 }
 
 const DAY = 86_400_000;
+
+// one demo user runs a dev copy that calls DeepSeek directly, another has had a few calls fail
+const DIRECT: Record<string, number> = { [USERS[2].id]: 0.42 };
+const FAILURES: Record<string, number> = { [USERS[3].id]: 3 };
 
 function allRuns(): RunRow[] {
   const rand = rng(42);
@@ -82,29 +88,92 @@ export function demoInstalls(): InstallRow[] {
       previous_name: u.prev,
       last_seen: mine[0].ts,
       last_location: `${u.city}, ${u.country}`,
-      runs: mine.length,
-      total_cost: mine.reduce((s, r) => s + (r.cost_usd ?? 0), 0),
-      total_tokens: String(mine.reduce((s, r) => s + (r.prompt_tokens ?? 0) + (r.completion_tokens ?? 0), 0)),
     };
   }).sort((a, b) => b.last_seen.localeCompare(a.last_seen));
 }
 
-export function demoStats(): Stats {
+const failedAt = () => Date.now() - 2 * 3_600_000;
+
+export function demoLedger(): LedgerRow[] {
+  const rows = new Map<string, LedgerRow>();
+  const row = (install_id: string, person: string, day: string): LedgerRow => {
+    const key = `${install_id}:${day}`;
+    let r = rows.get(key);
+    if (!r) {
+      r = { install_id, person, day, cost: 0, tokens: 0, calls: 0, failed: 0, reported: 0, runs: 0 };
+      rows.set(key, r);
+    }
+    return r;
+  };
   const runs = allRuns();
+  for (const run of runs) {
+    const r = row(run.install_id, run.user_label, istDay(new Date(run.ts)));
+    r.cost += run.cost_usd ?? 0;
+    r.reported += run.cost_usd ?? 0;
+    r.tokens += (run.prompt_tokens ?? 0) + (run.completion_tokens ?? 0);
+    r.calls += 11;
+    r.runs += 1;
+  }
+  for (const u of USERS) {
+    if (DIRECT[u.id]) {
+      const latest = runs.find((x) => x.install_id === u.id)!;
+      row(u.id, u.label, istDay(new Date(latest.ts))).reported += DIRECT[u.id];
+    }
+    if (FAILURES[u.id]) {
+      const r = row(u.id, u.label, istDay(new Date(failedAt())));
+      r.calls += FAILURES[u.id];
+      r.failed += FAILURES[u.id];
+    }
+  }
+  return [...rows.values()].sort((a, b) => a.day.localeCompare(b.day));
+}
+
+export function demoRunCounts(range: DayRange): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const r of allRuns()) {
+    if (inRange(istDay(new Date(r.ts)), range)) out.set(r.install_id, (out.get(r.install_id) ?? 0) + 1);
+  }
+  return out;
+}
+
+export function demoStats(): Stats {
   const week = Date.now() - 7 * DAY;
-  const recent = runs.filter((r) => Date.parse(r.ts) > week);
+  const recent = allRuns().filter((r) => Date.parse(r.ts) > week);
+  return { active_users: new Set(recent.map((r) => r.install_id)).size, calls_30m: 24, failed_30m: 1 };
+}
+
+export function demoInstallSpend(installId: string): InstallSpend {
+  const mine = demoUserRuns(installId);
   return {
-    active_users: new Set(recent.map((r) => r.install_id)).size,
-    total_runs: runs.length,
-    total_cost: runs.reduce((s, r) => s + (r.cost_usd ?? 0), 0),
-    cost_7d: recent.reduce((s, r) => s + (r.cost_usd ?? 0), 0),
-    cost_today: runs
-      .filter((r) => r.ts.slice(0, 10) === new Date().toISOString().slice(0, 10))
-      .reduce((s, r) => s + (r.cost_usd ?? 0), 0),
+    total_cost: mine.reduce((s, r) => s + (r.cost_usd ?? 0), 0),
+    total_tokens: mine.reduce((s, r) => s + (r.prompt_tokens ?? 0) + (r.completion_tokens ?? 0), 0),
+    direct_cost: DIRECT[installId] ?? 0,
+    failed_24h: FAILURES[installId] ?? 0,
   };
 }
 
-export const demoRecentRuns = (limit: number): RunRow[] => allRuns().slice(0, limit);
+export function demoFailedCalls(filter: Selection, limit: number): FailedCallRow[] {
+  const last = failedAt();
+  const day = istDay(new Date(last));
+  if (!inRange(day, filter)) return [];
+  return USERS.filter((u) => FAILURES[u.id] && (!filter.user || u.label === filter.user))
+    .map((u) => ({
+      user_label: u.label,
+      day,
+      http_status: 402,
+      count: FAILURES[u.id],
+      first_ts: new Date(last - 4 * 60_000).toISOString(),
+      last_ts: new Date(last).toISOString(),
+    }))
+    .slice(0, limit);
+}
+
+export function demoRecentRuns(limit: number, filter: Selection): RunRow[] {
+  return allRuns()
+    .filter((r) => inRange(istDay(new Date(r.ts)), filter) && (!filter.user || r.user_label === filter.user))
+    .slice(0, limit);
+}
+
 export const demoUserRuns = (installId: string): RunRow[] => allRuns().filter((r) => r.install_id === installId);
 export const demoUserLabel = (installId: string): string => USERS.find((u) => u.id === installId)?.label ?? "";
 export const demoUserNames = (installId: string): { current: string; previous: string } => {
@@ -119,19 +188,6 @@ export function demoUserLocations(installId: string): LocationRow[] {
   const out: LocationRow[] = [{ city: u.city, region: u.region, country: u.country, visits: mine.length, last_seen: mine[0].ts }];
   if (u.country === "IN") out.push({ city: "Pune", region: "MH", country: "IN", visits: 2, last_seen: mine[mine.length - 1].ts });
   return out;
-}
-
-export function demoDailyCost(days: number): DailyCost[] {
-  const byDay = new Map<string, DailyCost>();
-  for (const r of allRuns()) {
-    if (Date.parse(r.ts) < Date.now() - days * DAY) continue;
-    const day = r.ts.slice(0, 10);
-    const cur = byDay.get(day) ?? { day, cost: 0, runs: 0 };
-    cur.cost += r.cost_usd ?? 0;
-    cur.runs += 1;
-    byDay.set(day, cur);
-  }
-  return [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day));
 }
 
 export function demoTokens(): TokenListRow[] {

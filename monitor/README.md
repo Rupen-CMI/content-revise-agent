@@ -13,6 +13,19 @@ titles and metadata.
 - Auth: single shared `ADMIN_PASSWORD`; session is an httpOnly cookie signed with HMAC-SHA256 (`SESSION_SECRET`).
 - Unit tests: `npm test` (vitest) covers ingest validation, location-header decoding, secret comparison and session tokens.
 
+## Filters
+
+The Usage page can be narrowed by period and by person.
+
+- **Periods**: Today, Yesterday, This month, Last 30 days and All time. Each card shows what that period cost
+  for the selected person. A custom From and To range can be entered below them (either side may be left empty).
+- **People**: Everyone, or one person. An install belongs to the label it used most, so a test PC that once ran
+  someone else's build stays with its owner.
+- **Days are India days** (Asia/Kolkata, UTC+5:30), for every filter, total and chart on the page.
+- The filter is in the URL (for example `/?range=month&user=Priya`), so a view can be bookmarked or shared.
+- A document counts for the day it was **last worked on**. Money and calls count on the day they happened, so a
+  document continued the next day has cost on both days.
+
 ## Deploy
 
 ### 1. Create the Neon database
@@ -89,15 +102,27 @@ The end-user agent then POSTs these events to `<MONITOR_URL>/api/ingest` (per-in
 |---|---|---|
 | `app_started` | each launch | install, name, location |
 | `name_updated` | the user typed or changed their display name | the name |
-| `run_progress` | after **every** pipeline step 1-4, pass **or fail** | run id, step, and the cost/tokens **that step added** |
+| `run_progress` | after **every** pipeline step, including the topics step (`topics`), pass **or fail** | run id, step, and the cost/tokens **that step added** |
 | `run_completed` | each `/finalize` (ok or error) | run id, status, word count, and the cost/tokens it added |
 
 Cost and token fields are per-event amounts, never running totals, and every event of a run shares its
-`run_id`. The dashboard sums them, so a run abandoned after step 2 still shows up (as `unfinished · Step 2`,
-or `running · Step 3` while its last event is under 30 minutes old) with exactly what it cost, and
-"Regenerate draft" adds to the same run instead of creating a second one. Events are idempotent on a
-client-generated `event_id`, and failed sends are queued in a local outbox file and retried when
-connectivity returns.
+`run_id`, so a run abandoned after step 2 still shows up (as `unfinished · Step 2`, or `running · Step 3`
+while its last event is under 30 minutes old), and "Regenerate draft" adds to the same run instead of creating a
+second one.
+Events are idempotent on a client-generated `event_id`, and failed sends are queued in a local outbox file and
+retried when connectivity returns.
+
+**Per-document cost** comes from the proxy's log (`llm_calls`): each call is matched to a run of the same install
+by time, after correcting the PC's clock against the server's, so it includes steps the app never reported. If
+the app's own reported sum is higher (a machine calling DeepSeek directly), that is shown instead. Limit: if one
+person works on two documents at the same moment, a call may be put on the wrong one of the two; user totals are
+never affected.
+
+Money and token **totals** (tiles, users table, user page, daily chart) do not come from these events. They come
+from the proxy's own log (`llm_calls`). Where an install reported more than $0.05 above what the proxy recorded
+for it (a dev machine calling DeepSeek directly), the difference is shown separately as "direct" and is not in
+the totals. Failed proxy calls (any non-2xx status) are counted and listed, and a banner appears when at least
+5 calls, and more than half of all calls, failed in the last 30 minutes.
 
 Without `MONITOR_URL` in `.env` the build bakes no monitor keys and telemetry
 is a silent no-op, and that includes running the agent from the project folder: **a dev run is only tracked
@@ -234,4 +259,6 @@ Things to do on the Vercel side (not code):
 Known limits: a stolen session cookie stays valid until its idle/absolute limit passes (stateless
 sessions: rotate `SESSION_SECRET` to kill all of them at once); the per-token
 budget is checked before a call, so concurrent calls can overshoot it by a few cents; usage events are
-reported by the agent, so only the proxy's `llm_calls` figures are authoritative for cost.
+reported by the agent, so only the proxy's `llm_calls` figures are authoritative for cost: dashboard totals
+use them, and per-document costs are those calls matched to documents by time, which can pick the wrong one of
+two documents worked on at once.

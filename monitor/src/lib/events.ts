@@ -1,6 +1,10 @@
 import { z } from "zod";
+import { costByRun, type ProxyCall, type RunEvent } from "./attribution";
 import { ensureSchema, getPool, q } from "./db";
 import * as demo from "./demo";
+import type { DayRange } from "./filters";
+import type { LedgerRow } from "./ledger";
+import { ensureProxySchema } from "./proxy-schema";
 
 // ---------------------------------------------------------------- validation (ingest)
 
@@ -196,34 +200,64 @@ export async function insertEvent(event: StoredEvent, loc: Location): Promise<bo
 // SUM over its events, a run abandoned after step 2 still counts what it spent, and a "Regenerate draft"
 // (a second finalize on the same run) adds its cost to the same run instead of inflating the run count.
 // (Events from before run_progress existed have one run_completed per run, which fits the same model.)
+// Money comes from llm_calls, the proxy's own record of every call, which is authoritative: totals are summed
+// from it directly, and a single run's cost is matched from it by install and time (see withProxyCost), with
+// the app-reported sum used where that is higher. Run token counts are still the app's own report.
 const RUN_EVENT = `type IN ('run_progress', 'run_completed')`;
 const RUN_KEY = `COALESCE(NULLIF(run_id, ''), event_id)`;
 /** A run with no completion whose last event is older than this is shown as "unfinished", not "running". */
 const RUNNING_WINDOW = `interval '30 minutes'`;
+/** An llm_calls row that did not succeed. */
+const FAILED = `http_status NOT BETWEEN 200 AND 299`;
+/**
+ * "Direct" spend is what an install reported over and above what the proxy recorded for it (a dev machine
+ * calling DeepSeek directly): per install, d = SUM(events.cost_usd) - SUM(llm_calls.cost_usd), and direct
+ * is d when d > DIRECT_MIN_USD, else 0. Smaller differences are client clock/price drift, not real calls.
+ */
+const DIRECT_MIN_USD = 0.05;
+/** SQL for the rule above; both arguments are fixed column expressions from this file. */
+function directSql(reported: string, proxied: string): string {
+  return `CASE WHEN ${reported} - ${proxied} > ${DIRECT_MIN_USD} THEN ${reported} - ${proxied} ELSE 0 END`;
+}
+
+/**
+ * Who each install belongs to: its MOST-USED label, not the latest one, because a test PC sometimes runs a
+ * build issued to someone else.
+ */
+const PEOPLE_SQL = `SELECT install_id, mode() WITHIN GROUP (ORDER BY user_label) AS person FROM events WHERE user_label <> '' GROUP BY install_id`;
+
+/** `column` falls on an India day between the two date parameters (inclusive; a null parameter = no limit). */
+function rangeSql(column: string, from: number, to: number): string {
+  return `($${from}::date IS NULL OR ${column} >= ($${from}::date::timestamp AT TIME ZONE 'Asia/Kolkata')) AND ($${to}::date IS NULL OR ${column} < (($${to}::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata'))`;
+}
+
+/** A period and a person ("" = everyone). */
+export interface Selection extends DayRange {
+  user: string;
+}
+
+const EVERYTHING: Selection = { from: null, to: null, user: "" };
 
 export type RunStatus = "ok" | "error" | "running" | "unfinished";
 
 export interface InstallRow {
   install_id: string;
+  /** the person this install belongs to (see PEOPLE_SQL) */
   label: string;
   /** the name the user typed into the agent; previous_name is the one it replaced ('' until they rename) */
   current_name: string;
   previous_name: string;
   last_seen: string;
   last_location: string | null;
-  runs: number;
-  total_cost: number;
-  total_tokens: string; // COUNT/SUM of BIGINT comes back as string from pg
 }
 
 export async function listInstalls(): Promise<InstallRow[]> {
   if (demo.demoEnabled()) return demo.demoInstalls();
   await ensureSchema();
-  const rows = await q<InstallRow>(`
+  return q<InstallRow>(`
+    WITH people AS (${PEOPLE_SQL})
     SELECT e.install_id,
-           (SELECT e2.user_label FROM events e2
-             WHERE e2.install_id = e.install_id AND e2.user_label <> ''
-             ORDER BY e2.ts DESC LIMIT 1) AS label,
+           COALESCE((SELECT p.person FROM people p WHERE p.install_id = e.install_id), '') AS label,
            COALESCE((SELECT i.current_name FROM installs i WHERE i.install_id = e.install_id), '') AS current_name,
            COALESCE((SELECT i.previous_name FROM installs i WHERE i.install_id = e.install_id), '') AS previous_name,
            MAX(e.ts) AS last_seen,
@@ -232,42 +266,153 @@ export async function listInstalls(): Promise<InstallRow[]> {
                         ELSE e3.country END
               FROM events e3
              WHERE e3.install_id = e.install_id AND (e3.city <> '' OR e3.country <> '')
-             ORDER BY e3.ts DESC LIMIT 1) AS last_location,
-           COUNT(DISTINCT COALESCE(NULLIF(e.run_id, ''), e.event_id))
-             FILTER (WHERE e.type IN ('run_progress', 'run_completed')) AS runs,
-           COALESCE(SUM(e.cost_usd) FILTER (WHERE e.type IN ('run_progress', 'run_completed')), 0) AS total_cost,
-           COALESCE(SUM(COALESCE(e.prompt_tokens, 0) + COALESCE(e.completion_tokens, 0))
-             FILTER (WHERE e.type IN ('run_progress', 'run_completed')), 0) AS total_tokens
-    FROM events e
-    GROUP BY e.install_id
-    ORDER BY MAX(e.ts) DESC
+             ORDER BY e3.ts DESC LIMIT 1) AS last_location
+      FROM events e
+     GROUP BY e.install_id
+     ORDER BY MAX(e.ts) DESC
   `);
-  return rows;
+}
+
+/** One row per install, person and India day: the money, calls and documents that filters are summed from. */
+export async function ledger(): Promise<LedgerRow[]> {
+  if (demo.demoEnabled()) return demo.demoLedger();
+  await Promise.all([ensureSchema(), ensureProxySchema()]);
+  // calls and events are each folded to one row per install, person and day BEFORE joining, so no sum is multiplied
+  return q<LedgerRow>(`
+    WITH people AS (${PEOPLE_SQL}),
+    c AS (
+      SELECT l.install_id,
+             COALESCE(p.person, t.label) AS person,
+             (l.ts AT TIME ZONE 'Asia/Kolkata')::date AS day,
+             SUM(cost_usd) AS cost,
+             SUM(prompt_tokens + completion_tokens)::float8 AS tokens,
+             COUNT(*)::int AS calls,
+             COUNT(*) FILTER (WHERE ${FAILED})::int AS failed
+        FROM llm_calls l
+        JOIN install_tokens t ON t.id = l.token_id
+        LEFT JOIN people p ON p.install_id = l.install_id
+       GROUP BY 1, 2, 3
+    ),
+    e AS (
+      SELECT ev.install_id,
+             COALESCE(p.person, '') AS person,
+             (ev.ts AT TIME ZONE 'Asia/Kolkata')::date AS day,
+             SUM(cost_usd) AS reported,
+             COUNT(DISTINCT ${RUN_KEY})::int AS runs
+        FROM events ev
+        LEFT JOIN people p ON p.install_id = ev.install_id
+       WHERE ${RUN_EVENT}
+       GROUP BY 1, 2, 3
+    )
+    SELECT COALESCE(c.install_id, e.install_id) AS install_id,
+           COALESCE(c.person, e.person) AS person,
+           COALESCE(c.day, e.day)::text AS day,
+           COALESCE(c.cost, 0)::float8 AS cost,
+           COALESCE(c.tokens, 0)::float8 AS tokens,
+           COALESCE(c.calls, 0)::int AS calls,
+           COALESCE(c.failed, 0)::int AS failed,
+           COALESCE(e.reported, 0)::float8 AS reported,
+           COALESCE(e.runs, 0)::int AS runs
+      FROM c
+      FULL OUTER JOIN e ON e.install_id = c.install_id AND e.person = c.person AND e.day = c.day
+     ORDER BY day
+  `);
+}
+
+/** Documents per install whose LAST event falls in the range, so a document is counted once. */
+export async function runCounts(range: DayRange): Promise<Map<string, number>> {
+  if (demo.demoEnabled()) return demo.demoRunCounts(range);
+  await ensureSchema();
+  const rows = await q<{ install_id: string; runs: number }>(
+    `SELECT install_id, COUNT(*)::int AS runs
+       FROM (SELECT install_id, ${RUN_KEY} AS run_key, MAX(ts) AS last
+               FROM events WHERE ${RUN_EVENT} GROUP BY 1, 2) x
+      WHERE ${rangeSql("x.last", 1, 2)}
+      GROUP BY 1`,
+    [range.from, range.to],
+  );
+  return new Map(rows.map((r) => [r.install_id, r.runs]));
 }
 
 export interface Stats {
   active_users: number;
-  total_runs: number;
-  total_cost: number;
-  cost_7d: number;
-  /** spend since 00:00 UTC today, the same day boundary the daily chart uses */
-  cost_today: number;
+  calls_30m: number;
+  failed_30m: number;
 }
 
 export async function dashboardStats(): Promise<Stats> {
   if (demo.demoEnabled()) return demo.demoStats();
-  await ensureSchema();
+  await Promise.all([ensureSchema(), ensureProxySchema()]);
   const rows = await q<Stats>(`
     SELECT (SELECT COUNT(DISTINCT install_id) FROM events
               WHERE ts > now() - interval '7 days')::int AS active_users,
-           (SELECT COUNT(DISTINCT install_id || ':' || ${RUN_KEY}) FROM events WHERE ${RUN_EVENT})::int AS total_runs,
-           (SELECT COALESCE(SUM(cost_usd), 0) FROM events WHERE ${RUN_EVENT}) AS total_cost,
-           (SELECT COALESCE(SUM(cost_usd), 0) FROM events
-              WHERE ${RUN_EVENT} AND ts > now() - interval '7 days') AS cost_7d,
-           (SELECT COALESCE(SUM(cost_usd), 0) FROM events
-              WHERE ${RUN_EVENT} AND (ts AT TIME ZONE 'UTC')::date = (now() AT TIME ZONE 'UTC')::date) AS cost_today
+           (SELECT COUNT(*) FROM llm_calls WHERE ts > now() - interval '30 minutes')::int AS calls_30m,
+           (SELECT COUNT(*) FROM llm_calls WHERE ${FAILED} AND ts > now() - interval '30 minutes')::int AS failed_30m
   `);
   return rows[0];
+}
+
+/** Calls are failing right now: at least 5 in the last 30 minutes, and more than half of all of them. */
+export function outageNow(s: Pick<Stats, "calls_30m" | "failed_30m">): boolean {
+  return s.failed_30m >= 5 && s.failed_30m * 2 > s.calls_30m;
+}
+
+export interface InstallSpend {
+  total_cost: number;
+  total_tokens: number;
+  direct_cost: number;
+  failed_24h: number;
+}
+
+export async function installSpend(installId: string): Promise<InstallSpend> {
+  if (demo.demoEnabled()) return demo.demoInstallSpend(installId);
+  await Promise.all([ensureSchema(), ensureProxySchema()]);
+  const rows = await q<InstallSpend>(
+    `SELECT p.total_cost, p.total_tokens,
+            ${directSql("r.cost", "p.total_cost")} AS direct_cost,
+            p.failed_24h
+       FROM (SELECT COALESCE(SUM(cost_usd), 0) AS total_cost,
+                    COALESCE(SUM(prompt_tokens + completion_tokens), 0)::float8 AS total_tokens,
+                    COUNT(*) FILTER (WHERE ${FAILED} AND ts > now() - interval '24 hours')::int AS failed_24h
+               FROM llm_calls WHERE install_id = $1) p
+      CROSS JOIN (SELECT COALESCE(SUM(cost_usd), 0) AS cost FROM events
+                   WHERE ${RUN_EVENT} AND install_id = $1) r`,
+    [installId],
+  );
+  return rows[0] ?? { total_cost: 0, total_tokens: 0, direct_cost: 0, failed_24h: 0 };
+}
+
+export interface FailedCallRow {
+  user_label: string;
+  /** India time (Asia/Kolkata) */
+  day: string;
+  http_status: number;
+  count: number;
+  first_ts: string;
+  last_ts: string;
+}
+
+export async function failedCalls(filter: Selection, limit = 50): Promise<FailedCallRow[]> {
+  if (demo.demoEnabled()) return demo.demoFailedCalls(filter, limit);
+  await Promise.all([ensureSchema(), ensureProxySchema()]);
+  return q<FailedCallRow>(
+    `WITH people AS (${PEOPLE_SQL})
+     SELECT COALESCE(p.person, t.label) AS user_label,
+            (c.ts AT TIME ZONE 'Asia/Kolkata')::date::text AS day,
+            c.http_status,
+            COUNT(*)::int AS count,
+            MIN(c.ts) AS first_ts,
+            MAX(c.ts) AS last_ts
+       FROM llm_calls c
+       JOIN install_tokens t ON t.id = c.token_id
+       LEFT JOIN people p ON p.install_id = c.install_id
+      WHERE c.${FAILED} AND ${rangeSql("c.ts", 1, 2)}
+        AND ($3::text = '' OR COALESCE(p.person, t.label) = $3::text)
+      GROUP BY 1, 2, 3
+      ORDER BY MAX(c.ts) DESC
+      LIMIT $4`,
+    [filter.from, filter.to, filter.user, limit],
+  );
 }
 
 /** One row per run, folded from all of that run's events. */
@@ -281,7 +426,7 @@ export interface RunRow {
   /** the last pipeline step reported: step1..step4, or finalize */
   step: string;
   word_count: number | null;
-  /** summed over the run's events; null only if no event carried a price */
+  /** the higher of the proxy calls matched to the run and the app-reported sum; null if there is neither */
   cost_usd: number | null;
   duration_s: number | null;
   prompt_tokens: number | null;
@@ -291,10 +436,12 @@ export interface RunRow {
   country: string;
   /** time of the run's latest event */
   ts: string;
+  /** time of the run's earliest event, epoch seconds */
+  first_ts?: number;
 }
 
 // `$where` is a fixed SQL fragment from this file (never user input); values go through parameters.
-function runRowsSql(where: string, limitParam: string): string {
+function runRowsSql(where: string, limitParam: string, having = ""): string {
   return `
     SELECT ${RUN_KEY} AS run_key,
            install_id,
@@ -313,18 +460,66 @@ function runRowsSql(where: string, limitParam: string): string {
            (ARRAY_AGG(city ORDER BY ts DESC))[1] AS city,
            (ARRAY_AGG(region ORDER BY ts DESC))[1] AS region,
            (ARRAY_AGG(country ORDER BY ts DESC))[1] AS country,
-           MAX(ts) AS ts
+           MAX(ts) AS ts,
+           EXTRACT(EPOCH FROM MIN(ts))::float8 AS first_ts
       FROM events
      WHERE ${RUN_EVENT}${where}
-     GROUP BY 1, install_id
+     GROUP BY 1, install_id${having}
      ORDER BY MAX(ts) DESC
      LIMIT ${limitParam}`;
 }
 
-export async function recentRuns(limit = 30): Promise<RunRow[]> {
-  if (demo.demoEnabled()) return demo.demoRecentRuns(limit);
+/** Sets each row's cost from the proxy's record of the calls made while that document was being worked on. */
+async function withProxyCost(rows: RunRow[]): Promise<RunRow[]> {
+  if (rows.length === 0) return rows;
+  await ensureProxySchema();
+  const installs = [...new Set(rows.map((r) => r.install_id))];
+  // two hours before the earliest report: the first step's calls end before it is reported
+  const since = Math.min(...rows.map((r) => r.first_ts!)) - 7200;
+  const [events, calls] = await Promise.all([
+    q<RunEvent>(
+      // a day further back, so the clock correction and the preceding run are known for the earliest calls
+      `SELECT install_id, ${RUN_KEY} AS run_key, step,
+              EXTRACT(EPOCH FROM ts)::float8 AS ts,
+              EXTRACT(EPOCH FROM created_at)::float8 AS created_at,
+              duration_s
+         FROM events
+        WHERE install_id = ANY($1) AND ${RUN_EVENT} AND ts > to_timestamp($2)`,
+      [installs, since - 86400],
+    ),
+    q<ProxyCall>(
+      `SELECT install_id, EXTRACT(EPOCH FROM ts)::float8 AS ts, cost_usd
+         FROM llm_calls
+        WHERE install_id = ANY($1) AND cost_usd > 0 AND ts > to_timestamp($2)`,
+      [installs, since],
+    ),
+  ]);
+  const matched = costByRun(events, calls);
+  return rows.map((row) => {
+    const cost = matched.get(`${row.install_id}:${row.run_key}`) ?? 0;
+    // Reported money was certainly spent, so the higher figure is right. This also keeps the cost of a
+    // machine that calls DeepSeek directly and has no proxy calls.
+    return cost > (row.cost_usd ?? 0) ? { ...row, cost_usd: cost } : row;
+  });
+}
+
+export async function recentRuns(limit = 30, filter: Selection = EVERYTHING): Promise<RunRow[]> {
+  if (demo.demoEnabled()) return demo.demoRecentRuns(limit, filter);
   await ensureSchema();
-  return q<RunRow>(runRowsSql("", "$1"), [limit]);
+  const params: unknown[] = [filter.from, filter.to];
+  let where = "";
+  if (filter.user) {
+    params.push(filter.user);
+    where = ` AND install_id IN (SELECT install_id FROM (${PEOPLE_SQL}) p WHERE p.person = $${params.length})`;
+  }
+  params.push(limit);
+  // the range is on the document's last event (HAVING): filtering single events would cut a document's cost
+  const having = ` HAVING ${rangeSql("MAX(ts)", 1, 2)}`;
+  const rows = await withProxyCost(await q<RunRow>(runRowsSql(where, `$${params.length}`, having), params));
+  if (rows.length === 0) return rows;
+  const people = await q<{ install_id: string; person: string }>(PEOPLE_SQL);
+  const person = new Map(people.map((p) => [p.install_id, p.person]));
+  return rows.map((r) => ({ ...r, user_label: person.get(r.install_id) ?? r.user_label }));
 }
 
 export interface DailyCost {
@@ -333,26 +528,10 @@ export interface DailyCost {
   runs: number;
 }
 
-export async function dailyCost(days = 30): Promise<DailyCost[]> {
-  if (demo.demoEnabled()) return demo.demoDailyCost(days);
-  await ensureSchema();
-  return q<DailyCost>(
-    // per-event amounts, so each day shows what was actually spent that day (a run spanning midnight splits)
-    `SELECT (ts AT TIME ZONE 'UTC')::date::text AS day,
-            COALESCE(SUM(cost_usd), 0) AS cost,
-            COUNT(DISTINCT install_id || ':' || ${RUN_KEY})::int AS runs
-       FROM events
-      WHERE ${RUN_EVENT} AND ts > now() - ($1 || ' days')::interval
-      GROUP BY 1
-      ORDER BY 1`,
-    [String(days)],
-  );
-}
-
 export async function userRuns(installId: string, limit = 100): Promise<RunRow[]> {
   if (demo.demoEnabled()) return demo.demoUserRuns(installId).slice(0, limit);
   await ensureSchema();
-  return q<RunRow>(runRowsSql(" AND install_id = $1", "$2"), [installId, limit]);
+  return withProxyCost(await q<RunRow>(runRowsSql(" AND install_id = $1", "$2"), [installId, limit]));
 }
 
 export interface LocationRow {

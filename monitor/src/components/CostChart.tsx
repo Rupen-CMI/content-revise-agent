@@ -36,10 +36,10 @@ function Tip({ active, payload, currency }: { active?: boolean; payload?: Readon
 export function CostChart({ data, currency = "USD" }: { data: ChartPoint[]; currency?: Currency }) {
   const total = data.reduce((s, d) => s + d.cost, 0);
   if (total <= 0) {
-    return <p className="muted">No completed runs in the last 30 days yet.</p>;
+    return <p className="muted">No spend in this period.</p>;
   }
   return (
-    <div className="chart cost-chart" role="img" aria-label="Daily LLM cost over the last 30 days">
+    <div className="chart cost-chart" role="img" aria-label="Daily LLM cost">
       <ResponsiveContainer width="100%" height={240}>
         <AreaChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
           <defs>
