@@ -93,6 +93,27 @@ def is_rival_host(host: str) -> bool:
     return is_research_host(host) or any(host == h or host.endswith("." + h) for h in ANALYST_HOSTS)
 
 
+# Report-shop signs in a host name, and report-page signs in a URL path or title, for firms not on the lists above.
+_REPORT_HOST_RE = re.compile(r"market(research|insights?|reports?|intel|analysis|data)|research(nester|andmarkets)|insights?research", re.I)
+_REPORT_PATH_RE = re.compile(r"market-(report|research|size|share|analysis|forecast|outlook|insights?)|/(industry-)?reports?/|/market-research/", re.I)
+_REPORT_TITLE_RE = re.compile(r"\bmarkets?\b[^|]{0,60}\b(report|size|forecast|cagr|outlook|research|analysis)\b|\b(market research|market size|cagr)\b", re.I)
+
+
+def _official_host(host: str) -> bool:
+    """A government, military, intergovernmental or university host: its reports are official sources."""
+    return host.endswith((".gov", ".mil", ".int", ".edu")) or any(p in f".{host}." for p in (".gov.", ".gc.", ".gouv.", ".europa.eu."))
+
+
+def is_market_report_page(url: str, title: str = "") -> bool:
+    """A market-research firm's report page or report-shop site, whoever publishes it: a listed research or analyst host,
+    a host named like a report shop, or a URL path or title that reads as a market report (path and title are not judged on
+    official hosts). Never evidence for a post."""
+    host = host_of(url)
+    if is_rival_host(host) or _REPORT_HOST_RE.search(host):
+        return True
+    return not _official_host(host) and bool(_REPORT_PATH_RE.search(urlparse(url).path) or _REPORT_TITLE_RE.search(title or ""))
+
+
 def _repeat_run_cut(title: str) -> int | None:
     """The char offset at which a repeated run of 3+ words (case-insensitive, comparison on word characters only)
     starts its second occurrence, or None when the title carries no such repeat."""

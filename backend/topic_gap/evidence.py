@@ -218,6 +218,7 @@ def collect(topics: list[dict], core: str, logger: logging.Logger,
             q["market_block"] = block
         pool = pipeline.run_question_evidence(questions, logger)
         lists = list(pool.values())
+        skipped = 0
         for rank in range(max((len(x) for x in lists), default=0)):
             for hits in lists:
                 if rank >= len(hits):
@@ -227,9 +228,12 @@ def collect(topics: list[dict], core: str, logger: logging.Logger,
                     continue
                 seen.add(h.url)
                 host = external_reports.host_of(h.url)
-                if external_reports.is_rival_host(host) or "coherentmarketinsights" in host:
+                if external_reports.is_market_report_page(h.url, h.title) or "coherentmarketinsights" in host:
+                    skipped += 1
                     continue
                 kept.append(h)
+        if skipped:
+            logger.info(f"[topic-evidence] skipped {skipped} market report page(s)")
 
     def run(topic: dict) -> tuple[str, list]:
         base = _queries_for(topic, core)

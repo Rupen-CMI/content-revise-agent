@@ -36,12 +36,12 @@ def _corner_args() -> list[str]:
         return ["--window-size=420,320", "--window-position=0,0"]
 
 
-def _launch(pw):
+def _launch(pw, profile=None):
     err = None
     for ch in ("msedge", "chrome"):
         try:
             return pw.chromium.launch_persistent_context(
-                str(PROFILE), channel=ch, headless=False, no_viewport=True, args=_corner_args())
+                str(profile or PROFILE), channel=ch, headless=False, no_viewport=True, args=_corner_args())
         except Exception as e:
             err = e
     raise err

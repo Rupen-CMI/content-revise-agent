@@ -34,6 +34,7 @@ import feedparser
 import httpx
 import trafilatura
 
+import browser_search
 import search
 import us_states
 import sections
@@ -216,6 +217,15 @@ class _Bing:
     def search(self, query: str, web: bool = False) -> list[search.SearchHit]:
         if self.disabled:
             return []
+        if web:
+            # a real browser answers the real query, so no _holds_query filter; None means use the RSS feed below
+            found = browser_search.search(query, self._logger)
+            if found is not None:
+                for h in found:
+                    if not h.query:
+                        h.query = query
+                self.queries += 1
+                return found
         hits = self._get(query, web)
         self.queries += 1
         if hits is None:
