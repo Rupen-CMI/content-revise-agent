@@ -634,8 +634,8 @@ def _emit_progress(logger: logging.Logger, run_id: str, title: str, step: str, s
                    only_if_spent: bool = False) -> None:
     """Tell the dashboard a pipeline step ended and what it cost (only the LLM calls made since the
     last report). Called for failed steps too: a step that errors out has still spent money
-    (only_if_spent skips the report for a step that failed without making a single call, e.g. one
-    rejected by validation). Telemetry must never affect the pipeline, so nothing in here may raise."""
+    (only_if_spent skips the report when not a single call was made, e.g. a step rejected by
+    validation). Telemetry must never affect the pipeline, so nothing in here may raise."""
     try:
         if not telemetry.configured():
             return
@@ -656,11 +656,12 @@ def _emit_progress(logger: logging.Logger, run_id: str, title: str, step: str, s
         pass
 
 
-def _reports_step(step: str):
+def _reports_step(step: str, *, quiet_if_free: bool = False):
     """Decorator for the /stepN endpoints (the run already exists): when the step returns OR raises,
     send a run_progress event with the cost it incurred. A run abandoned after step 2 is therefore on
     the dashboard, with its real cost, instead of only appearing if /finalize is ever reached.
-    A step that succeeded is also saved to disk, so the run survives a restart or its RUN_TTL_S."""
+    A step that succeeded is also saved to disk, so the run survives a restart or its RUN_TTL_S.
+    quiet_if_free skips the report of a successful call that spent nothing (an endpoint that mostly returns a saved result)."""
     def decorate(fn):
         @functools.wraps(fn)
         def wrapper(req):
@@ -676,7 +677,7 @@ def _reports_step(step: str):
                     _persist_run(token, run)
                 if run is not None:
                     _emit_progress(run.logger, token, run.title or run.article.title or run.filename, step,
-                                   run.created_at, only_if_spent=not succeeded)
+                                   run.created_at, only_if_spent=quiet_if_free or not succeeded)
         return wrapper
     return decorate
 
@@ -2075,10 +2076,10 @@ class TopicReplaceRequest(BaseModel):
 
 
 @app.post("/topics")
+@_reports_step("topics", quiet_if_free=True)
 def topics(req: TopicsRequest) -> dict:
     run = _get_run(req.run_token)
     _ensure_topics(run, refresh=req.refresh, rival_mode=req.rival_mode)
-    _persist_run(req.run_token, run)
     return _topics_payload(run)
 
 

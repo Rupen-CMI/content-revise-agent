@@ -161,6 +161,49 @@ def test_step_rejected_before_any_call_reports_nothing(progress):
     assert progress == []
 
 
+def test_quiet_if_free_success_that_spent_reports_its_cost(progress):
+    run = _fake_run(5206)
+    main._RUNS["tok"] = run
+
+    @main._reports_step("topics", quiet_if_free=True)
+    def step(req):
+        llm._run_cost_for(run.logger).add("search", "deepseek-flash", 800, 100, 0, 0.0012)
+        return {"ok": True}
+
+    assert step(SimpleNamespace(run_token="tok")) == {"ok": True}
+    (ev,) = progress
+    assert ev["step"] == "topics" and ev["cost_usd"] == 0.0012
+    llm.run_cost_summary(run.logger)
+
+
+def test_quiet_if_free_success_with_no_call_reports_nothing(progress):
+    run = _fake_run(5207)
+    main._RUNS["tok"] = run
+
+    @main._reports_step("topics", quiet_if_free=True)
+    def step(req):
+        return {"ok": True}  # the saved result, no LLM call
+
+    assert step(SimpleNamespace(run_token="tok")) == {"ok": True}
+    assert progress == []
+
+
+def test_quiet_if_free_failure_after_spending_still_reports_and_reraises(progress):
+    run = _fake_run(5208)
+    main._RUNS["tok"] = run
+
+    @main._reports_step("topics", quiet_if_free=True)
+    def step(req):
+        llm._run_cost_for(run.logger).add("select", "deepseek-flash", 500, 50, 0, 0.0007)
+        raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError):
+        step(SimpleNamespace(run_token="tok"))
+    (ev,) = progress
+    assert ev["step"] == "topics" and ev["cost_usd"] == 0.0007
+    llm.run_cost_summary(run.logger)
+
+
 def test_each_step_reports_only_its_own_slice(progress):
     run = _fake_run(5204)
     main._RUNS["tok"] = run
@@ -199,6 +242,7 @@ def test_unknown_run_token_and_telemetry_off_are_silent(progress, monkeypatch):
 def test_decorated_endpoints_keep_their_fastapi_signature():
     """FastAPI builds the request model from the function signature; the decorator must not hide it."""
     import inspect
-    for fn, model in ((main.step2, main.Step2Request), (main.step3, main.Step3Request), (main.step4, main.Step4Request)):
+    for fn, model in ((main.step2, main.Step2Request), (main.step3, main.Step3Request), (main.step4, main.Step4Request),
+                      (main.topics, main.TopicsRequest)):
         params = list(inspect.signature(fn).parameters.values())
         assert [p.name for p in params] == ["req"] and params[0].annotation in (model, model.__name__)
