@@ -116,6 +116,7 @@ check("brief: a non-dict answer survives", clients.normalize_brief("nope", page,
 
 orig_read, orig_chat = external_reports.read_page, llm.chat_json
 external_reports.read_page = lambda url, logger: ""
+clients._browser_text = lambda url, logger: ("", "")  # offline: never open the real browser
 clients._read_home = lambda url, logger: ""
 c1, _ = clients.build_clients(art, [0])
 clients.run_briefs(c1, "Widget Market", LOG)

@@ -235,7 +235,8 @@ _NEWS_BACKENDS = "bing,yahoo"
 # wikipedia/grokipedia title lookups). Single engines are flaky (yahoo alone: plain queries only; startpage,
 # mojeek, duckduckgo alone: nothing), but this explicit combination returned 7 hits for both plain and
 # site:-restricted queries in 2-4s, without the engines that only fail or add encyclopedia entries.
-_TEXT_BACKENDS = "startpage,mojeek,yahoo,duckduckgo"
+# Re-tested live 2026-12-28 (8 real topic queries): startpage, yahoo, duckduckgo alone answer "No results found" and mojeek times out (10 s) on every query, while google returns real pages; this list returned 5-8 relevant pages for 5 of 8 queries in 1-3 s. mojeek is cut for its timeouts.
+_TEXT_BACKENDS = "google,yahoo,startpage,duckduckgo"
 
 # Search providers throttle rapid-fire bursts from one IP (we watched DDG stall every
 # query after several runs in quick succession, and logs show Brave 429-ing and DuckDuckGo's
@@ -247,7 +248,7 @@ _QUERY_TIMEOUT_S = 6   # short on purpose: a blocked network must cost seconds, 
 _QUERY_DELAY_S = 4.0  # base gap between queries (+ up to 2.5s jitter)
 _INTRA_QUERY_DELAY_S = 2.0  # base gap between the news and text calls of one query (+ jitter)
 _QUERY_RETRIES = 0     # no retries: the first timeout or challenge turns DDGS off instead (see ddgs_disable)
-DDGS_PAUSE_S = 30 * 60  # how long DDGS stays off, process-wide, once a call has hit a challenge, an empty answer or a timeout
+DDGS_PAUSE_S = 30 * 60  # how long DDGS stays off, process-wide, once a call has hit a challenge or a timeout, or DDGS_EMPTY_LIMIT empty answers in a row
 # At most this many zero-result QUOTED queries a run are retried without their quotes (and only while their section, or for
 # the DDGS lanes the whole lane, has no hit yet): every retry is one more request on a throttled engine.
 UNQUOTED_RETRIES = 3
@@ -412,8 +413,11 @@ def _text(d: DDGS, query: str, logger: logging.Logger = _null_logger) -> list[Se
 
 
 # DDGS is only a last fallback, and on a blocked network every failing query used to cost ~75 s (three attempts of ~20 s) while
-# the run waited. The first failure of any kind (challenge page, "No results found", timeout) now switches DDGS off for the rest
-# of the run and for DDGS_PAUSE_S after it, process-wide, so the next runs do not pay for it again either.
+# the run waited. A timeout, challenge page or any other error switches DDGS off at once for the rest of the run and for
+# DDGS_PAUSE_S after it, process-wide, so the next runs do not pay for it again either. "No results found" is a normal answer to a
+# niche query, so it pauses DDGS only after DDGS_EMPTY_LIMIT of them in a row (counted per kind; a successful search resets its kind's count).
+DDGS_EMPTY_LIMIT = 3  # "No results found" this many times in a row means the engines are refusing this network
+_ddgs_empty_in_a_row = {"news": 0, "text": 0}  # per kind: news answering says nothing about the text engines
 _ddgs_disabled_until = 0.0
 _DDGS_FLAG_LOCK = threading.Lock()
 
@@ -447,6 +451,8 @@ def _attempt(fn, d: DDGS, query: str, kind: str, logger: logging.Logger) -> list
                 logger.info(f"[cache] {kind} {query!r}: {len(cached)} cached result(s)")
                 return cached
             hits = fn(d, query)
+            with _DDGS_FLAG_LOCK:
+                _ddgs_empty_in_a_row[kind] = 0
             cache_store(kind, query, hits)
             return hits
         except TimeoutException as e:
@@ -458,8 +464,20 @@ def _attempt(fn, d: DDGS, query: str, kind: str, logger: logging.Logger) -> list
                 ddgs_disable(logger, f"{kind} {query!r} timed out")
                 return []
         except DDGSException as e:
-            # "No results found" is what a blocked engine says too, so it counts as a failure here.
-            ddgs_disable(logger, f"{kind} {query!r}: {type(e).__name__}: {str(e)[:120]}")
+            # Challenges and other errors pause at once. "No results found" is what a blocked engine says too, but also a
+            # niche query's honest answer, so it pauses only after DDGS_EMPTY_LIMIT of them in a row.
+            if "no results found" not in str(e).lower():
+                ddgs_disable(logger, f"{kind} {query!r}: {type(e).__name__}: {str(e)[:120]}")
+                return []
+            with _DDGS_FLAG_LOCK:
+                _ddgs_empty_in_a_row[kind] += 1
+                refused = _ddgs_empty_in_a_row[kind] >= DDGS_EMPTY_LIMIT
+                if refused:
+                    _ddgs_empty_in_a_row[kind] = 0
+            if refused:  # outside the lock: ddgs_disable takes it too
+                ddgs_disable(logger, f"{DDGS_EMPTY_LIMIT} searches in a row found nothing; last: {kind} {query!r}")
+            else:
+                logger.info(f"[search] {kind} {query!r}: no results")
             return []
         except Exception as e:  # one failed provider/query must not sink the run; search is best-effort
             ddgs_disable(logger, f"{kind} {query!r}: {type(e).__name__}: {str(e)[:120]}")

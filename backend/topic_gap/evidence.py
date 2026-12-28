@@ -18,6 +18,31 @@ import sentsplit
 from topic_gap import keywords, mining, passages
 
 
+def _stems(text: str) -> list[str]:
+    return [w[:-1] if w.endswith("s") and len(w) > 3 else w for w in re.findall(r"[a-z0-9]+", str(text or "").lower())]
+
+
+def exact_term(core: str, own_market: str) -> str:
+    """The client's own market when it names the core's product more exactly (it holds every core word plus more,
+    e.g. a qualifier), else ''."""
+    core = str(core or "").strip()
+    exact = re.sub(r"\s+markets?\s*$", "", str(own_market or "").strip(), flags=re.I).lower().strip()
+    core_words, exact_words = set(_stems(core)), set(_stems(exact))
+    if not (core and core_words <= exact_words and len(exact_words) > len(core_words)):
+        return ""
+    return exact
+
+
+def _core_re(core: str) -> str:
+    return rf"\b{re.escape(core)}(?:es|s)?\b"
+
+
+def _swap(text: str, core: str, new: str) -> str:
+    if not core or not new:
+        return text
+    return re.sub(_core_re(core), lambda _: new, text, flags=re.I)
+
+
 def topic_queries(topic: dict, core: str) -> list[dict]:
     tid = topic["id"]
     phrases = topic.get("phrases") or []
@@ -183,17 +208,15 @@ def _topics_with_growth(topics: list[dict], growth: dict | None = None, geo: dic
 
 
 def collect(topics: list[dict], core: str, logger: logging.Logger,
-            growth: dict | None = None, geo: dict | None = None, scope=None, market=None) -> dict[str, list]:
+            growth: dict | None = None, geo: dict | None = None, scope=None, market=None,
+            exact: str = "") -> dict[str, list]:
     all_topics = _topics_with_growth(topics, growth, geo)
     block = mining._market_block(market or core, scope)
 
-    def run(topic: dict) -> tuple[str, list]:
-        questions = _queries_for(topic, core)
+    def gather(questions: list[dict], seen: set[str], kept: list) -> None:
         for q in questions:
             q["market_block"] = block
         pool = pipeline.run_question_evidence(questions, logger)
-        seen: set[str] = set()
-        kept = []
         lists = list(pool.values())
         for rank in range(max((len(x) for x in lists), default=0)):
             for hits in lists:
@@ -207,6 +230,13 @@ def collect(topics: list[dict], core: str, logger: logging.Logger,
                 if external_reports.is_rival_host(host) or "coherentmarketinsights" in host:
                     continue
                 kept.append(h)
+
+    def run(topic: dict) -> tuple[str, list]:
+        base = _queries_for(topic, core)
+        questions = [dict(q, question=_swap(q["question"], core, exact)) if exact else dict(q) for q in base]
+        seen: set[str] = set()
+        kept: list = []
+        gather(questions, seen, kept)
         return topic["id"], kept[:12]
 
     with ThreadPoolExecutor(max_workers=3) as ex:

@@ -161,6 +161,19 @@ def _bing_turn():
             _bing_last_end = time.monotonic()
 
 
+def _holds_query(hit, query: str) -> bool:
+    """Whether a web hit's title and snippet hold at least half of the query's own words (at least two when it has two or more).
+    Bing's web feed answers uncommon queries with unrelated popular pages, which must not pass as results."""
+    def stems(text: str) -> list[str]:
+        return [w[:-1] if len(w) > 3 and w.endswith("s") else w for w in re.findall(r"[a-z0-9]+", text.lower())]
+
+    words = set(stems(" ".join(w for w in re.findall(r"[a-z0-9]+", query.lower()) if len(w) >= 3 and w not in search._STOPWORDS)))
+    if not words:
+        return True
+    need = max(min(2, len(words)), (len(words) + 1) // 2)
+    return len(words & set(stems(f"{hit.title} {hit.snippet}"))) >= need
+
+
 class _Bing:
     """Sequential Bing News RSS client with retry/backoff and a circuit breaker."""
 
@@ -217,6 +230,11 @@ class _Bing:
         for h in hits:
             if not h.query:
                 h.query = query
+        if web:
+            kept = [h for h in hits if _holds_query(h, query)]
+            if len(kept) < len(hits):
+                self._logger.info(f"[bing web] {query!r}: dropped {len(hits) - len(kept)} of {len(hits)} result(s) that do not hold the search's words")
+            hits = kept
         self._logger.info(f"[bing{' web' if web else ''}] {query!r} -> {len(hits)} result(s)")
         return hits
 
