@@ -14,6 +14,7 @@ import llm
 import outside_sources
 import pipeline
 import planning
+import search
 import sentsplit
 from topic_gap import keywords, mining, passages
 
@@ -31,6 +32,29 @@ def exact_term(core: str, own_market: str) -> str:
     if not (core and core_words <= exact_words and len(exact_words) > len(core_words)):
         return ""
     return exact
+
+
+_NEWS_GENERIC = frozenset({"trend", "trends", "market", "markets", "statistics", "stats", "data", "analysis", "growth", "demand",
+                           "industry", "companies", "company", "best", "top", "types", "type", "vs", "versus", "news", "report",
+                           "latest", "global", "future", "outlook", "overview", "guide"})
+
+
+def news_query(topic: dict, name: str, core: str) -> str:
+    """A short query for news search: the product name plus the topic's first distinctive word, or the name alone. News
+    engines match every word, so the 5-6 word topic queries find no stories."""
+    country = topic.get("country")
+    if country:
+        return f"{name} {country}"
+    if topic.get("id") == "why":
+        return name
+    text = str(topic.get("search_query") or topic.get("topic") or "")
+    known = set(_stems(name)) | set(_stems(core))
+    stopwords = getattr(search, "_STOPWORDS", ())
+    for tok in re.findall(r"[a-z0-9]+", text.lower()):
+        if len(tok) < 4 or tok in _NEWS_GENERIC or tok in stopwords or set(_stems(tok)) & known:
+            continue
+        return f"{name} {tok}"
+    return name
 
 
 def _core_re(core: str) -> str:
@@ -209,7 +233,9 @@ def _topics_with_growth(topics: list[dict], growth: dict | None = None, geo: dic
 
 def collect(topics: list[dict], core: str, logger: logging.Logger,
             growth: dict | None = None, geo: dict | None = None, scope=None, market=None,
-            exact: str = "") -> dict[str, list]:
+            exact: str = "", exclude: tuple = ()) -> dict[str, list]:
+    """``exclude``: client names and hosts (lowercase). The post never names a client, so its pages and stories about
+    it are never evidence."""
     all_topics = _topics_with_growth(topics, growth, geo)
     block = mining._market_block(market or core, scope)
 
@@ -218,7 +244,7 @@ def collect(topics: list[dict], core: str, logger: logging.Logger,
             q["market_block"] = block
         pool = pipeline.run_question_evidence(questions, logger)
         lists = list(pool.values())
-        skipped = 0
+        skipped = about_client = 0
         for rank in range(max((len(x) for x in lists), default=0)):
             for hits in lists:
                 if rank >= len(hits):
@@ -231,13 +257,24 @@ def collect(topics: list[dict], core: str, logger: logging.Logger,
                 if external_reports.is_market_report_page(h.url, h.title) or "coherentmarketinsights" in host:
                     skipped += 1
                     continue
+                page_text = f"{h.title} {h.snippet}"
+                if any(x and (x.lower() in str(host or "").lower()
+                              or re.search(rf"\b{re.escape(x)}\b", page_text, re.I)) for x in exclude):
+                    about_client += 1
+                    continue
                 kept.append(h)
         if skipped:
             logger.info(f"[topic-evidence] skipped {skipped} market report page(s)")
+        if about_client:
+            logger.info(f"[topic-evidence] skipped {about_client} page(s) about the client")
 
     def run(topic: dict) -> tuple[str, list]:
         base = _queries_for(topic, core)
         questions = [dict(q, question=_swap(q["question"], core, exact)) if exact else dict(q) for q in base]
+        short = news_query(topic, exact or core, core)
+        if short.lower() not in {q["question"].lower() for q in questions}:
+            questions.append({"id": f"{topic['id']}|n", "question": short, "section": "topic",
+                              "purpose": topic.get("analyst_question") or topic.get("topic") or ""})
         seen: set[str] = set()
         kept: list = []
         gather(questions, seen, kept)

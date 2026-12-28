@@ -33,7 +33,7 @@ def fake_search(questions, logger):
     out = {}
     for q in questions:
         searched.append(q["question"])
-        out[q["id"]] = [SimpleNamespace(url="https://news.test/a")]
+        out[q["id"]] = [SimpleNamespace(url="https://news.test/a", title="", snippet="")]
     return out
 
 

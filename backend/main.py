@@ -1521,10 +1521,11 @@ def _step2_topics(run: RunState) -> dict:
             growth = topic_evidence.growth_topic(run.fact_sheet, core, run.logger)
         with timer.stage("Country picks"):
             geo = topic_evidence.geo_topic(run.fact_sheet, core, run.logger)
+        exclude = tuple(x.lower() for x in clients_mod.host_names(run.clients) + [c.host for c in run.clients])
         with timer.stage("Topic web search"):
             hits_by = topic_evidence.collect(picked, core, run.logger, growth=growth, geo=geo,
                                                 scope=run.topic_state["result"].get("scope"), market=run.report.name,
-                                                exact=exact)
+                                                exact=exact, exclude=exclude)
     except (PipelineError, LLMError, LiveFetchError) as e:
         raise _pipeline_failure(run.logger, "Evidence step", e)
     run.topic_state["picked"] = picked
@@ -2267,9 +2268,10 @@ def topics_replace(req: TopicReplaceRequest) -> dict:
     run.logger.info(f"BACKUP TOPICS: searching {ids}")
     exact = topic_evidence.exact_term(result["core"], external_reports.own_market(run.orient))
     try:
+        exclude = tuple(x.lower() for x in clients_mod.host_names(run.clients) + [c.host for c in run.clients])
         hits = topic_evidence.collect(new, result["core"], run.logger,
                                       growth=run.topic_state.get("growth"), scope=result.get("scope"),
-                                      market=run.report.name, exact=exact)
+                                      market=run.report.name, exact=exact, exclude=exclude)
     except (PipelineError, LLMError, LiveFetchError) as e:
         raise _pipeline_failure(run.logger, "Backup topic search", e)
     run.topic_state["hits"].update(hits)
