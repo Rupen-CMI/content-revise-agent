@@ -1,8 +1,8 @@
 "use client";
 
 import {
-  Area,
-  AreaChart,
+  Bar,
+  BarChart,
   CartesianGrid,
   ResponsiveContainer,
   Tooltip,
@@ -26,7 +26,7 @@ function Tip({ active, payload, currency }: { active?: boolean; payload?: Readon
         <strong>{fmtMoney(p.cost, currency)}</strong>
       </div>
       <div className="chart-tip-row">
-        <span>Runs</span>
+        <span>Documents</span>
         <strong>{p.runs}</strong>
       </div>
     </div>
@@ -40,15 +40,9 @@ export function CostChart({ data, currency = "USD" }: { data: ChartPoint[]; curr
   }
   return (
     <div className="chart cost-chart" role="img" aria-label="Daily LLM cost">
-      <ResponsiveContainer width="100%" height={240}>
-        <AreaChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
-          <defs>
-            <linearGradient id="costFill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" className="grad-top" />
-              <stop offset="100%" className="grad-bottom" />
-            </linearGradient>
-          </defs>
-          <CartesianGrid vertical={false} strokeDasharray="3 4" />
+      <ResponsiveContainer width="100%" height={260}>
+        <BarChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }} barCategoryGap="20%">
+          <CartesianGrid vertical={false} />
           <XAxis
             dataKey="day"
             tickFormatter={shortDay}
@@ -68,17 +62,8 @@ export function CostChart({ data, currency = "USD" }: { data: ChartPoint[]; curr
             tickCount={4}
           />
           <Tooltip content={<Tip currency={currency} />} cursor={{ className: "chart-cursor" }} isAnimationActive={false} />
-          <Area
-            type="monotone"
-            dataKey="cost"
-            className="cost-area"
-            fill="url(#costFill)"
-            strokeWidth={2}
-            dot={false}
-            activeDot={{ r: 4, className: "cost-dot" }}
-            isAnimationActive={false}
-          />
-        </AreaChart>
+          <Bar dataKey="cost" className="cost-bar" radius={[4, 4, 0, 0]} maxBarSize={28} isAnimationActive={false} />
+        </BarChart>
       </ResponsiveContainer>
     </div>
   );

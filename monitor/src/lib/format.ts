@@ -1,8 +1,30 @@
-import { fmtMoney, toDisplay, USD_MONEY, type Money } from "./currency";
+import { shortDay } from "./chart";
+import { fmtMoney, SYMBOL, toDisplay, USD_MONEY, type Money } from "./currency";
 
 /** A cost STORED in USD, shown in the visitor's currency (USD when `money` is omitted). */
 export function fmtCost(usd: number | string | null | undefined, money: Money = USD_MONEY): string {
   return fmtMoney(toDisplay(usd, money), money.currency);
+}
+
+/** A headline cost: two decimals from a cent up, the full precision of fmtCost below that. */
+export function fmtCostShort(usd: number | string | null | undefined, money: Money = USD_MONEY): string {
+  const v = toDisplay(usd, money);
+  if (!v) return `${SYMBOL[money.currency]}0.00`;
+  if (v < 0.01) return fmtCost(usd, money);
+  return `${SYMBOL[money.currency]}${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+export function fmtCount(n: number | null | undefined): string {
+  return n != null && Number.isFinite(n) ? Math.round(n).toLocaleString("en-US") : "0";
+}
+
+/** What a failed call's HTTP status means to the reader. */
+export function fmtHttpError(status: number): string {
+  if (status === 502) return "AI service unavailable";
+  if (status === 504) return "Timed out";
+  if (status === 429) return "Too many requests";
+  if (status === 400) return "Request rejected";
+  return "Error";
 }
 
 export function fmtTokens(n: number | string | null | undefined): string {
@@ -30,6 +52,17 @@ export function fmtTime(iso: string | null | undefined): string {
 }
 
 const IST_OFFSET_MS = 330 * 60 * 1000;
+
+/** India time for tables, like "Dec 28, 15:48"; the year is added when it is not the current India year. */
+export function fmtWhen(iso: string | null | undefined, now: Date = new Date()): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  const local = new Date(d.getTime() + IST_OFFSET_MS).toISOString();
+  const year = local.slice(0, 4);
+  const thisYear = new Date(now.getTime() + IST_OFFSET_MS).toISOString().slice(0, 4);
+  return `${shortDay(local.slice(0, 10))}${year === thisYear ? "" : `, ${year}`}, ${local.slice(11, 16)}`;
+}
 
 /** "step2" -> "Step 2", "finalize" -> "Finalize"; anything unknown is shown as sent. */
 export function fmtStep(step: string | null | undefined): string {

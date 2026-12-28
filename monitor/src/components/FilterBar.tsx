@@ -1,74 +1,107 @@
+"use client";
+
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState, useTransition } from "react";
 import { filterHref, type Filter, type RangeKey } from "@/lib/filters";
 
-export interface PeriodCard {
-  key: Exclude<RangeKey, "custom">;
-  label: string;
-  cost: string;
-  direct: string | null;
-}
+const RANGES: Array<{ key: RangeKey; label: string }> = [
+  { key: "today", label: "Today" },
+  { key: "yesterday", label: "Yesterday" },
+  { key: "month", label: "This month" },
+  { key: "30d", label: "Last 30 days" },
+  { key: "all", label: "All time" },
+  { key: "custom", label: "Custom range" },
+];
 
-/** Person and period pickers for the Usage page. Plain links and a GET form, so no client JavaScript. */
-export function FilterBar({
-  filter,
-  people,
-  periods,
-  maxDay,
-}: {
-  filter: Filter;
-  people: string[];
-  periods: PeriodCard[];
-  maxDay: string;
-}) {
-  const custom = filter.range === "custom";
+/** Person and period pickers for the Usage page.
+ * The local state starts again from `filter` whenever the applied filter changes; the component stays
+ * mounted, so keyboard focus is kept. */
+export function FilterBar({ filter, people, maxDay }: { filter: Filter; people: string[]; maxDay: string }) {
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+  const applied = filter.range === "custom";
+  const [user, setUser] = useState(filter.user);
+  const [range, setRange] = useState<RangeKey>(filter.range);
+  const [from, setFrom] = useState(applied ? (filter.from ?? "") : "");
+  const [to, setTo] = useState(applied ? (filter.to ?? "") : "");
+
+  const href = filterHref(filter);
+  const [seen, setSeen] = useState(href);
+  if (href !== seen) {
+    setSeen(href);
+    setUser(filter.user);
+    setRange(filter.range);
+    setFrom(applied ? (filter.from ?? "") : "");
+    setTo(applied ? (filter.to ?? "") : "");
+  }
+
+  const go = (next: Parameters<typeof filterHref>[0]) =>
+    startTransition(() => router.push(filterHref(next), { scroll: false }));
+
   return (
-    <div className="filters">
-      <nav className="pills" aria-label="Person">
-        {["", ...people].map((person) => (
-          <Link
-            key={person}
-            className="pill"
-            href={filterHref({ ...filter, user: person })}
-            aria-current={filter.user === person ? "true" : undefined}
-          >
-            {person || "Everyone"}
-          </Link>
-        ))}
-      </nav>
-
-      <div className="stats">
-        {periods.map((p) => (
-          <Link
-            key={p.key}
-            className="stat stat-link"
-            href={filterHref({ range: p.key, user: filter.user })}
-            aria-current={filter.range === p.key ? "true" : undefined}
-          >
-            <div className="label">{p.label}</div>
-            <div className="value">{p.cost}</div>
-            {p.direct ? <small className="muted">+ {p.direct} direct</small> : null}
-          </Link>
-        ))}
-      </div>
-
-      {/* keyed so the date inputs take the new filter's values after a navigation */}
-      <form
-        key={[filter.range, filter.from, filter.to, filter.user].join("|")}
-        method="get"
-        action="/"
-        className="range-form"
-      >
-        <input type="hidden" name="range" value="custom" />
-        {filter.user ? <input type="hidden" name="user" value={filter.user} /> : null}
-        <label>
-          From <input type="date" name="from" max={maxDay} defaultValue={custom ? (filter.from ?? "") : ""} />
-        </label>
-        <label>
-          To <input type="date" name="to" max={maxDay} defaultValue={custom ? (filter.to ?? "") : ""} />
-        </label>
-        <button type="submit">Apply</button>
-        {filter.range !== "all" || filter.user ? <Link href="/">Clear filters</Link> : null}
-      </form>
-    </div>
+    <form
+      className="filterbar"
+      aria-busy={pending}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (from || to) go({ range: "custom", from, to, user });
+      }}
+    >
+      <label>
+        User
+        <select
+          value={user}
+          onChange={(e) => {
+            setUser(e.target.value);
+            go({ ...filter, user: e.target.value });
+          }}
+        >
+          <option value="">Everyone</option>
+          {people.map((person) => (
+            <option key={person} value={person}>
+              {person}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Period
+        <select
+          value={range}
+          onChange={(e) => {
+            const next = e.target.value as RangeKey;
+            setRange(next);
+            if (next !== "custom") go({ range: next, user });
+          }}
+        >
+          {RANGES.map((r) => (
+            <option key={r.key} value={r.key}>
+              {r.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {range === "custom" ? (
+        <>
+          <label>
+            From
+            <input type="date" max={maxDay} value={from} onChange={(e) => setFrom(e.target.value)} />
+          </label>
+          <label>
+            To
+            <input type="date" max={maxDay} value={to} onChange={(e) => setTo(e.target.value)} />
+          </label>
+          <button type="submit" disabled={!from && !to}>
+            Apply
+          </button>
+        </>
+      ) : null}
+      {filter.range !== "all" || filter.user ? (
+        <Link href="/" className="reset">
+          Reset
+        </Link>
+      ) : null}
+    </form>
   );
 }

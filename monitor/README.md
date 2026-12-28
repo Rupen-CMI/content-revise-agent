@@ -17,8 +17,9 @@ titles and metadata.
 
 The Usage page can be narrowed by period and by person.
 
-- **Periods**: Today, Yesterday, This month, Last 30 days and All time. Each card shows what that period cost
-  for the selected person. A custom From and To range can be entered below them (either side may be left empty).
+- **Periods**: a Period list next to the page heading offers Today, Yesterday, This month, Last 30 days, All time
+  and Custom range (From and To dates; either side may be left empty). The "Cost by period" card shows what each
+  fixed period cost for the selected person.
 - **People**: Everyone, or one person. An install belongs to the label it used most, so a test PC that once ran
   someone else's build stays with its owner.
 - **Days are India days** (Asia/Kolkata, UTC+5:30), for every filter, total and chart on the page.

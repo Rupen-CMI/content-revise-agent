@@ -1,5 +1,47 @@
 import { describe, expect, it } from "vitest";
-import { fmtRunStatus, fmtStep, fmtTime } from "@/lib/format";
+import { fmtCostShort, fmtCount, fmtHttpError, fmtRunStatus, fmtStep, fmtTime, fmtWhen } from "@/lib/format";
+
+describe("fmtCostShort", () => {
+  it("shows two decimals with thousands separators from a cent up", () => {
+    expect(fmtCostShort(0.01)).toBe("$0.01");
+    expect(fmtCostShort(3.14159)).toBe("$3.14");
+    expect(fmtCostShort("1234.5")).toBe("$1,234.50");
+  });
+
+  it("keeps the precision of small amounts", () => {
+    expect(fmtCostShort(0.0042)).toBe("$0.0042");
+  });
+
+  it("shows zero for nothing", () => {
+    expect(fmtCostShort(0)).toBe("$0.00");
+    expect(fmtCostShort(null)).toBe("$0.00");
+    expect(fmtCostShort(undefined, { currency: "INR", rate: 90 })).toBe("\u20b90.00");
+  });
+
+  it("decides on the converted value", () => {
+    expect(fmtCostShort(0.001, { currency: "INR", rate: 90 })).toBe("\u20b90.09");
+    expect(fmtCostShort(100, { currency: "INR", rate: 90 })).toBe("\u20b99,000.00");
+  });
+});
+
+describe("fmtCount", () => {
+  it("separates thousands and treats missing as zero", () => {
+    expect(fmtCount(1234567)).toBe("1,234,567");
+    expect(fmtCount(7)).toBe("7");
+    expect(fmtCount(undefined)).toBe("0");
+    expect(fmtCount(null)).toBe("0");
+  });
+});
+
+describe("fmtHttpError", () => {
+  it("names the known statuses", () => {
+    expect(fmtHttpError(502)).toBe("AI service unavailable");
+    expect(fmtHttpError(504)).toBe("Timed out");
+    expect(fmtHttpError(429)).toBe("Too many requests");
+    expect(fmtHttpError(400)).toBe("Request rejected");
+    expect(fmtHttpError(500)).toBe("Error");
+  });
+});
 
 describe("fmtStep", () => {
   it("labels the pipeline steps", () => {
@@ -39,5 +81,30 @@ describe("fmtTime", () => {
   it("shows a dash for a missing or invalid time", () => {
     expect(fmtTime(null)).toBe("—");
     expect(fmtTime("not a date")).toBe("—");
+  });
+});
+
+describe("fmtWhen", () => {
+  const now = new Date("2026-12-28T12:00:00Z");
+
+  it("shows day and India time without the year in the current year", () => {
+    expect(fmtWhen("2026-12-28T10:18:00Z", now)).toBe("Dec 28, 15:48");
+  });
+
+  it("moves to the next day at India midnight", () => {
+    expect(fmtWhen("2026-12-27T18:29:00Z", now)).toBe("Dec 27, 23:59");
+    expect(fmtWhen("2026-12-27T18:30:00Z", now)).toBe("Dec 28, 00:00");
+  });
+
+  it("adds the year when it differs from the current India year", () => {
+    expect(fmtWhen("2025-12-28T10:18:00Z", now)).toBe("Dec 28, 2025, 15:48");
+    expect(fmtWhen("2025-12-31T18:30:00Z", now)).toBe("Jan 1, 00:00");
+    expect(fmtWhen("2026-12-28T10:18:00Z", new Date("2026-12-31T18:30:00Z"))).toBe("Dec 28, 2026, 15:48");
+  });
+
+  it("shows a dash for a missing or invalid time", () => {
+    expect(fmtWhen(null, now)).toBe("—");
+    expect(fmtWhen(undefined, now)).toBe("—");
+    expect(fmtWhen("not a date", now)).toBe("—");
   });
 });

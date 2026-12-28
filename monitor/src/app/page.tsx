@@ -1,10 +1,11 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { CostChart } from "@/components/CostChart";
 import { CurrencyNote } from "@/components/CurrencyNote";
-import { FilterBar, type PeriodCard } from "@/components/FilterBar";
+import { FilterBar } from "@/components/FilterBar";
 import { Header } from "@/components/Header";
 import { requireAdminPage } from "@/lib/auth";
-import { fillRange, scaleCosts } from "@/lib/chart";
+import { fillRange, scaleCosts, shortDay } from "@/lib/chart";
 import { getMoney } from "@/lib/money";
 import { publicError } from "@/lib/errors";
 import {
@@ -22,18 +23,21 @@ import {
 } from "@/lib/events";
 import {
   fmtCost,
+  fmtCostShort,
+  fmtCount,
   fmtDuration,
-  fmtLocation,
+  fmtHttpError,
   fmtRunStatus,
   fmtTime,
   fmtTokens,
+  fmtWhen,
 } from "@/lib/format";
-import { addDays, describeFilter, istDay, parseFilter, periodDays } from "@/lib/filters";
+import { addDays, describeFilter, filterHref, istDay, parseFilter, periodDays, type RangeKey } from "@/lib/filters";
 import { ledgerDays, sumByInstall, sumLedger, type LedgerRow } from "@/lib/ledger";
 
 export const dynamic = "force-dynamic";
 
-const PERIODS: Array<{ key: PeriodCard["key"]; label: string }> = [
+const PERIODS: Array<{ key: Exclude<RangeKey, "custom">; label: string }> = [
   { key: "today", label: "Today" },
   { key: "yesterday", label: "Yesterday" },
   { key: "month", label: "This month" },
@@ -41,13 +45,44 @@ const PERIODS: Array<{ key: PeriodCard["key"]; label: string }> = [
   { key: "all", label: "All time" },
 ];
 
-function Stat({ label, value }: { label: string; value: string }) {
+function Card({ title, sub, children }: { title: string; sub?: string; children: ReactNode }) {
   return (
-    <div className="stat">
+    <section className="card">
+      <header>
+        <h2>{title}</h2>
+        {sub ? <span className="card-sub">{sub}</span> : null}
+      </header>
+      {children}
+    </section>
+  );
+}
+
+function Kpi({
+  label,
+  value,
+  note,
+  primary,
+  danger,
+}: {
+  label: string;
+  value: string;
+  note: string;
+  primary?: boolean;
+  danger?: boolean;
+}) {
+  return (
+    <div className={primary ? "kpi primary" : "kpi"}>
       <div className="label">{label}</div>
-      <div className="value">{value}</div>
+      <div className={danger ? "value danger" : "value"}>{value}</div>
+      <small>{note}</small>
     </div>
   );
+}
+
+/** The shared status text, in plainer words for finished documents. */
+function statusText(status: RunRow["status"], step: RunRow["step"]): string {
+  const { text } = fmtRunStatus(status, step);
+  return text === "ok" ? "finished" : text === "error" ? "failed" : text;
 }
 
 export default async function DashboardPage({
@@ -88,22 +123,36 @@ export default async function DashboardPage({
   }
 
   const filtered = filter.range !== "all" || filter.user !== "";
-  const periods: PeriodCard[] = PERIODS.map(({ key, label }) => {
-    const t = sumLedger(rows, periodDays(key, now), filter.user);
-    return { key, label, cost: fmtCost(t.cost, money), direct: t.direct > 0 ? fmtCost(t.direct, money) : null };
-  });
+  const periods = PERIODS.map((p) => ({ ...p, ...sumLedger(rows, periodDays(p.key, now), filter.user) }));
   const selected = sumLedger(rows, filter, filter.user);
   const byInstall = sumByInstall(rows, filter);
   const shown = filter.user ? installs.filter((i) => i.label === filter.user) : installs;
   const documents = shown.reduce((sum, i) => sum + (counts.get(i.install_id) ?? 0), 0);
+  const failedShare = selected.calls > 0 ? (selected.failed / selected.calls) * 100 : 0;
 
-  // the daily chart is left out for a single day; an open start begins at the first day with data
+  // installs that never had a document or a call are noise, unless there is nothing else to show
+  const used = new Set(rows.filter((r) => Number(r.runs) > 0 || Number(r.calls) > 0).map((r) => r.install_id));
+  const active = shown.filter((i) => used.has(i.install_id));
+  const users = [...(active.length ? active : shown)].sort(
+    (a, b) =>
+      (byInstall.get(b.install_id)?.cost ?? 0) - (byInstall.get(a.install_id)?.cost ?? 0) ||
+      new Date(b.last_seen).getTime() - new Date(a.last_seen).getTime(),
+  );
+  const topCost = Math.max(0, ...users.map((i) => byInstall.get(i.install_id)?.cost ?? 0));
+
+  // a single day is shown with the 30 days that lead up to it; an open start begins at the first day with data
   const oneDay = filter.from !== null && filter.from === (filter.to ?? today);
   const chartTo = filter.to ?? today;
   const firstDay = ledgerDays(rows, { from: null, to: null }, filter.user)[0]?.day ?? chartTo;
   let chartFrom = filter.from ?? (filter.range === "all" ? addDays(today, -29) : firstDay);
   if (filter.range === "custom" && chartFrom < firstDay) chartFrom = firstDay;
+  if (oneDay) chartFrom = addDays(chartTo, -29);
   const chart = fillRange(ledgerDays(rows, { from: chartFrom, to: chartTo }, filter.user), chartFrom, chartTo);
+  const chartSub = oneDay
+    ? `30 days to ${shortDay(chartTo)}`
+    : filter.range === "all"
+      ? "last 30 days"
+      : describeFilter(filter, now);
 
   return (
     <main className="container">
@@ -121,90 +170,125 @@ export default async function DashboardPage({
       ) : (
         <>
           {stats && outageNow(stats) ? (
-            <div className="setup-error" role="alert">
+            <div className="setup-error banner" role="alert">
               AI calls are failing right now: {stats.failed_30m} of {stats.calls_30m} calls in the last 30 minutes
               failed. Check the DeepSeek balance and API key.
             </div>
           ) : null}
 
-          <div className="page-head">
-            <h1>Usage</h1>
-            <p className="sub">Who is using the agent, what they regenerated, and what it cost.</p>
-            <CurrencyNote ctx={ctx} />
+          <div className="head-row">
+            <div className="page-head">
+              <h1>Usage</h1>
+              <p className="sub">
+                {filter.user || "Everyone"} · {describeFilter(filter, now)}
+              </p>
+            </div>
+            <FilterBar filter={filter} people={people} maxDay={today} />
+          </div>
+          <CurrencyNote ctx={ctx} />
+
+          <div className="kpis">
+            <Kpi
+              primary
+              label="Cost"
+              value={fmtCostShort(selected.cost, money)}
+              note={selected.direct > 0 ? `+ ${fmtCostShort(selected.direct, money)} direct` : "through the proxy"}
+            />
+            <Kpi label="Documents" value={fmtCount(documents)} note="worked on in this period" />
+            <Kpi label="AI calls" value={fmtCount(selected.calls)} note="sent to DeepSeek" />
+            <Kpi
+              label="Failed calls"
+              value={fmtCount(selected.failed)}
+              note={`${failedShare.toFixed(1)}% of calls`}
+              danger={selected.failed > 0}
+            />
+            <Kpi label="Tokens" value={fmtTokens(selected.tokens)} note="input and output" />
+            {filter.user ? null : (
+              <Kpi label="Active users" value={fmtCount(stats?.active_users)} note="last 7 days" />
+            )}
           </div>
 
-          <FilterBar filter={filter} people={people} periods={periods} maxDay={today} />
+          <div className="split">
+            <Card title="Daily cost" sub={chartSub}>
+              <div className="card-body">
+                <CostChart data={scaleCosts(chart, money.rate)} currency={money.currency} />
+              </div>
+            </Card>
+            <Card title="Cost by period">
+              <ul className="periods">
+                {periods.map((p) => (
+                  <li key={p.key}>
+                    <Link
+                      href={filterHref({ range: p.key, user: filter.user })}
+                      aria-current={filter.range === p.key ? "true" : undefined}
+                    >
+                      <span>{p.label}</span>
+                      <span className="amount">
+                        {fmtCostShort(p.cost, money)}
+                        {p.direct > 0 ? (
+                          <small className="sub-line">+ {fmtCostShort(p.direct, money)} direct</small>
+                        ) : null}
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          </div>
 
-          <section className="section">
-            <h2>
-              {filter.user || "Everyone"} · {describeFilter(filter, now)}
-            </h2>
-            <div className="stats selection">
-              <Stat label="Cost" value={fmtCost(selected.cost, money)} />
-              <Stat label="Documents" value={String(documents)} />
-              <Stat label="Tokens" value={fmtTokens(selected.tokens)} />
-              <Stat label="Calls" value={String(selected.calls)} />
-              <Stat label="Failed calls" value={String(selected.failed)} />
-              {selected.direct > 0 ? (
-                <Stat label="Direct (not via proxy)" value={fmtCost(selected.direct, money)} />
-              ) : null}
-              {filter.user ? null : <Stat label="Active users · 7d" value={String(stats?.active_users ?? 0)} />}
-            </div>
-            <p className="muted">
-              Cost and token totals come from the proxy&apos;s own record of every call. Direct spend is self-reported
-              by an install that calls DeepSeek itself and is not in the totals. Days are India time.
-            </p>
-          </section>
-
-          <section className="section">
-            <h2>Users</h2>
-            <div className="table-wrap">
+          <Card title="Users">
+            <div className="table-scroll">
               <table>
                 <thead>
                   <tr>
                     <th>User</th>
-                    <th>Current name</th>
-                    <th>Previous name</th>
                     <th>Last seen</th>
                     <th>Location</th>
-                    <th className="num">Runs</th>
+                    <th className="num">Documents</th>
                     <th className="num">Cost</th>
                     <th className="num">Tokens</th>
                     <th className="num">Failed</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {shown.map((row) => {
+                  {users.map((row) => {
                     const t = byInstall.get(row.install_id);
+                    const cost = t?.cost ?? 0;
+                    const name = row.current_name || row.label || "(unlabeled)";
                     return (
                       <tr key={row.install_id}>
                         <td>
-                          <Link href={`/user/${encodeURIComponent(row.install_id)}`}>
-                            {row.label || "(unlabeled)"}
-                          </Link>{" "}
-                          <span className="mono" title={row.install_id}>
-                            {row.install_id.slice(0, 6)}
+                          <Link className="user-name" href={`/user/${encodeURIComponent(row.install_id)}`}>
+                            {name}
+                          </Link>
+                          <small className="sub-line">
+                            {row.label && row.label !== name ? `${row.label} · ` : null}
+                            <span className="mono" title={row.install_id}>
+                              {row.install_id.slice(0, 6)}
+                            </span>
+                            {row.previous_name ? ` · previously ${row.previous_name}` : null}
+                          </small>
+                        </td>
+                        <td className="dim" title={fmtTime(row.last_seen)}>{fmtWhen(row.last_seen, now)}</td>
+                        <td className="dim">{row.last_location || "—"}</td>
+                        <td className="num">{fmtCount(counts.get(row.install_id))}</td>
+                        <td className="num cost-cell">
+                          <span title={fmtCost(cost, money)}>{fmtCostShort(cost, money)}</span>
+                          {t && t.direct > 0 ? (
+                            <small className="sub-line">+ {fmtCostShort(t.direct, money)} direct</small>
+                          ) : null}
+                          <span className="share" aria-hidden="true">
+                            <span style={{ width: `${topCost > 0 ? (cost / topCost) * 100 : 0}%` }} />
                           </span>
                         </td>
-                        <td>{row.current_name || <span className="muted">not set yet</span>}</td>
-                        <td className="dim">{row.previous_name || "—"}</td>
-                        <td className="dim">{fmtTime(row.last_seen)}</td>
-                        <td className="dim">{row.last_location || "—"}</td>
-                        <td className="num">{counts.get(row.install_id) ?? 0}</td>
-                        <td className="num">
-                          {fmtCost(t?.cost ?? 0, money)}
-                          {t && t.direct > 0 ? (
-                            <small className="muted"> + {fmtCost(t.direct, money)} direct</small>
-                          ) : null}
-                        </td>
                         <td className="num dim">{fmtTokens(t?.tokens ?? 0)}</td>
-                        <td className="num">{t?.failed || "—"}</td>
+                        <td className="num">{t?.failed ? fmtCount(t.failed) : "—"}</td>
                       </tr>
                     );
                   })}
-                  {shown.length === 0 && (
+                  {users.length === 0 && (
                     <tr>
-                      <td colSpan={9} className="muted">
+                      <td colSpan={7} className="muted">
                         No events yet. The agent reports here once it is built with MONITOR_URL set.
                       </td>
                     </tr>
@@ -212,16 +296,10 @@ export default async function DashboardPage({
                 </tbody>
               </table>
             </div>
-          </section>
+          </Card>
 
-          <section className="section">
-            <h2>Recent documents</h2>
-            <p className="muted">
-              Each document&apos;s cost is matched to the proxy&apos;s record by user and time, so it includes steps the app never reported.
-              {" "}A document is listed under the day it was last worked on.
-              {runs.length === limit ? ` Showing the latest ${limit}.` : ""}
-            </p>
-            <div className="table-wrap">
+          <Card title="Documents" sub={runs.length === limit ? `latest ${limit}` : undefined}>
+            <div className="table-scroll tall">
               <table>
                 <thead>
                   <tr>
@@ -229,82 +307,93 @@ export default async function DashboardPage({
                     <th>User</th>
                     <th>Status</th>
                     <th className="num">Cost</th>
-                    <th className="num">Time</th>
-                    <th>Location</th>
-                    <th>When</th>
+                    <th className="num">Time taken</th>
+                    <th>Last worked on</th>
                   </tr>
                 </thead>
                 <tbody>
                   {runs.map((r) => (
                     <tr key={`${r.install_id}:${r.run_key}`}>
                       <td className="wrap">
-                        <Link href={`/user/${encodeURIComponent(r.install_id)}`}>
+                        <Link
+                          className="clamp"
+                          title={r.title || "(untitled)"}
+                          href={`/user/${encodeURIComponent(r.install_id)}`}
+                        >
                           {r.title || "(untitled)"}
                         </Link>
                       </td>
                       <td>{r.user_label || "(unlabeled)"}</td>
                       <td>
                         <span className={`badge ${fmtRunStatus(r.status, r.step).cls}`}>
-                          {fmtRunStatus(r.status, r.step).text}
+                          {statusText(r.status, r.step)}
                         </span>
                       </td>
                       <td className="num">{fmtCost(r.cost_usd, money)}</td>
                       <td className="num dim">{fmtDuration(r.duration_s)}</td>
-                      <td className="dim">{fmtLocation(r.city, r.region, r.country)}</td>
-                      <td className="dim">{fmtTime(r.ts)}</td>
+                      <td className="dim" title={fmtTime(r.ts)}>{fmtWhen(r.ts, now)}</td>
                     </tr>
                   ))}
                   {runs.length === 0 && (
                     <tr>
-                      <td colSpan={7} className="muted">{filtered ? "No documents in this period." : "Nothing yet."}</td>
+                      <td colSpan={6} className="muted">{filtered ? "No documents in this period." : "Nothing yet."}</td>
                     </tr>
                   )}
                 </tbody>
               </table>
             </div>
-          </section>
+          </Card>
 
-          <section className="section">
-            <h2>{filter.range === "all" ? "Failed calls · last 7 days" : "Failed calls"}</h2>
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>User</th>
-                    <th>Day</th>
-                    <th className="num">Error code</th>
-                    <th className="num">Calls</th>
-                    <th>First</th>
-                    <th>Last</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {failures.map((f) => (
-                    <tr key={`${f.user_label}:${f.day}:${f.http_status}`}>
-                      <td>{f.user_label || "(unlabeled)"}</td>
-                      <td className="dim">{f.day}</td>
-                      <td className="num">{f.http_status}</td>
-                      <td className="num">{f.count}</td>
-                      <td className="dim">{fmtTime(f.first_ts)}</td>
-                      <td className="dim">{fmtTime(f.last_ts)}</td>
-                    </tr>
-                  ))}
-                  {failures.length === 0 && (
+          <Card title="Failed calls" sub={filter.range === "all" ? "last 7 days" : undefined}>
+            {failures.length === 0 ? (
+              <p className="muted card-empty">No failed calls in this period.</p>
+            ) : (
+              <div className="table-scroll">
+                <table>
+                  <thead>
                     <tr>
-                      <td colSpan={6} className="muted">Nothing yet.</td>
+                      <th>User</th>
+                      <th>Day</th>
+                      <th>What happened</th>
+                      <th className="num">Calls</th>
+                      <th>First</th>
+                      <th>Last</th>
                     </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </section>
+                  </thead>
+                  <tbody>
+                    {failures.map((f) => (
+                      <tr key={`${f.user_label}:${f.day}:${f.http_status}`}>
+                        <td>{f.user_label || "(unlabeled)"}</td>
+                        <td className="dim">{shortDay(f.day)}</td>
+                        <td>
+                          {fmtHttpError(f.http_status)} <span className="mono">{f.http_status}</span>
+                        </td>
+                        <td className="num">{fmtCount(f.count)}</td>
+                        <td className="dim" title={fmtTime(f.first_ts)}>{fmtWhen(f.first_ts, now)}</td>
+                        <td className="dim" title={fmtTime(f.last_ts)}>{fmtWhen(f.last_ts, now)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
 
-          {oneDay ? null : (
-            <section className="section">
-              <h2>{filter.range === "all" ? "Daily cost · last 30 days" : "Daily cost"}</h2>
-              <CostChart data={scaleCosts(chart, money.rate)} currency={money.currency} />
-            </section>
-          )}
+          <details className="about">
+            <summary>How these numbers are worked out</summary>
+            <ul>
+              <li>Cost and token totals come from the proxy&apos;s own record of every call.</li>
+              <li>
+                Direct spend is self-reported by a computer that calls DeepSeek itself. It is not in the totals.
+              </li>
+              <li>
+                A document&apos;s cost is matched to the proxy&apos;s record by user and time, so it includes steps the
+                app never reported.
+              </li>
+              <li>A document is listed under the day it was last worked on.</li>
+              <li>Days are India time.</li>
+            </ul>
+          </details>
         </>
       )}
     </main>
