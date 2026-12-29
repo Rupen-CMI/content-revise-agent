@@ -29,6 +29,7 @@ _EMBED_MODEL_NAME = "BAAI/bge-large-en-v1.5"
 _PASSAGE_MODEL_NAME = "BAAI/bge-small-en-v1.5"
 _passage_embedder = None
 _embedder = None  # lazy singleton — loading the model (~7s) only happens if semantic match is used
+_embedder_lock = threading.Lock()
 
 # The shipped report catalog (built by backend/scripts/export_catalog_sqlite.py from the
 # Postgres copy) — read-only, no server needed. embeddings are float32 BLOBs; cosine
@@ -280,21 +281,24 @@ def ensure_embedding_model(model_name: str = _EMBED_MODEL_NAME, say=lambda msg: 
 def _get_embedder():
     global _embedder
     if _embedder is None:
-        from sentence_transformers import SentenceTransformer
-        # local_files_only: never ask the Hub whether there is a newer copy (on a slow connection
-        # that check alone took 100+ seconds); fetch from the network only if the cache is empty.
-        try:
-            _embedder = SentenceTransformer(_EMBED_MODEL_NAME, local_files_only=True)
-        except Exception:
-            ensure_embedding_model()
-            _embedder = SentenceTransformer(_EMBED_MODEL_NAME, local_files_only=True)
-        # fp16 on CPU: halves the resident weights (~0.66 GB vs ~1.3 GB fp32, measured on the
-        # 8 GB-RAM end-user class hardware), since only a handful of names get encoded per run.
-        # Query vectors are cast back to fp32 for the cosine math against the catalog.
-        try:
-            _embedder.half()
-        except Exception:
-            logging.getLogger(__name__).warning("fp16 half() unavailable — keeping the fp32 embedder")
+        with _embedder_lock:
+            if _embedder is None:
+                from sentence_transformers import SentenceTransformer
+                # local_files_only: never ask the Hub whether there is a newer copy (on a slow connection
+                # that check alone took 100+ seconds); fetch from the network only if the cache is empty.
+                try:
+                    model = SentenceTransformer(_EMBED_MODEL_NAME, local_files_only=True)
+                except Exception:
+                    ensure_embedding_model()
+                    model = SentenceTransformer(_EMBED_MODEL_NAME, local_files_only=True)
+                # fp16 on CPU: halves the resident weights (~0.66 GB vs ~1.3 GB fp32, measured on the
+                # 8 GB-RAM end-user class hardware), since only a handful of names get encoded per run.
+                # Query vectors are cast back to fp32 for the cosine math against the catalog.
+                try:
+                    model.half()
+                except Exception:
+                    logging.getLogger(__name__).warning("fp16 half() unavailable — keeping the fp32 embedder")
+                _embedder = model
     return _embedder
 
 
@@ -498,7 +502,52 @@ def fetch_live_page(url: str, logger: logging.Logger = _null_logger) -> str:
     return fetch_live_page_with_faq(url, logger)[0]
 
 
+def _market_name_in(line: str) -> str:
+    """The market name a title or heading opens with ('... Market'), "" when the line does not give one."""
+    line = re.sub(r"^(global|worldwide)\s+", "", (line or "").strip(), flags=re.I)
+    head = re.match(r"^(.*?\bmarkets?)\b", line, re.I)
+    if not head:
+        return ""
+    name = head.group(1).strip()
+    if not 2 <= len(name.split()) <= 8 or "%" in name:
+        return ""
+    return name.title() if name.isupper() else name
+
+
+def page_market_name(html: str, url: str) -> str:
+    """The market a CMI report page is about, from its <title>, first <h1> or URL slug. Not from the page text, which
+    can open with a promo banner."""
+    soup = BeautifulSoup(html or "", "html.parser")
+    for tag in (soup.title, soup.find("h1")):
+        name = _market_name_in(" ".join(tag.get_text(" ").split())) if tag else ""
+        if name:
+            return name
+    path = urlparse(url).path.rstrip("/")
+    slug = path.rsplit("/", 1)[-1]
+    if "/market-insight/" in path:
+        slug = re.sub(r"-\d+$", "", slug)
+    return _market_name_in(slug.replace("-", " ").title())
+
+
+def _cut_site_chrome(text: str, name: str) -> str:
+    """Drop whatever the page puts above the first line naming the market (promo banners). Only near the top: a
+    first mention further down means the page words it differently, and nothing is cut."""
+    if not name:
+        return text
+    wanted = " ".join(name.split()).lower()
+    lines = text.split("\n")
+    for i, line in enumerate(lines[:6]):
+        if wanted in " ".join(line.split()).lower():
+            return "\n".join(lines[i:]) if i else text
+    return text
+
+
 def fetch_live_page_with_faq(url: str, logger: logging.Logger = _null_logger) -> tuple[str, list[dict]]:
+    return fetch_live_page_full(url, logger)[:2]
+
+
+def fetch_live_page_full(url: str, logger: logging.Logger = _null_logger) -> tuple[str, list[dict], str]:
+    """(page text, the page's own FAQ, the market name the page gives or "")."""
     try:
         resp = httpx.get(url, headers=_BROWSER_HEADERS, timeout=20, follow_redirects=True)
         resp.raise_for_status()
@@ -509,6 +558,8 @@ def fetch_live_page_with_faq(url: str, logger: logging.Logger = _null_logger) ->
     except Exception as e:
         raise LiveFetchError(f"trafilatura extraction failed for {url}: {e!r}") from e
     text = _strip_stale_faq(extracted)
+    name = page_market_name(resp.text, url)
+    text = _cut_site_chrome(text, name)
     text, removed = freshness.strip_stale_developments(text)
     if removed:
         logger.info(f"[reports] dropped {len(removed)} stale dated development(s) older than {freshness.STALE_AFTER.days} days")
@@ -516,7 +567,7 @@ def fetch_live_page_with_faq(url: str, logger: logging.Logger = _null_logger) ->
             logger.info(f"[reports]   stale: {line[:160]}")
     if len(text) < _MIN_LIVE_CHARS:
         raise LiveFetchError(f"live page at {url} yielded only {len(text)} chars of text (minimum {_MIN_LIVE_CHARS})")
-    return text, extract_page_faq(resp.text)
+    return text, extract_page_faq(resp.text), name
 
 
 def fetch_report(news_id: int, logger: logging.Logger = _null_logger) -> Report:
@@ -559,10 +610,9 @@ def fetch_report(news_id: int, logger: logging.Logger = _null_logger) -> Report:
 
 def fetch_report_page(url: str, market: str, logger: logging.Logger = _null_logger) -> Report:
     """A CMI page that is not in the catalog (an older or unlisted report) read as a CMI report: the live page only, the
-    way fetch_report reads one. `market` names it when the page's own first line does not ('... Market')."""
-    live, page_faq = fetch_live_page_with_faq(url, logger=logger)
-    head = re.match(r"^(.*?\bmarkets?)\b", re.sub(r"^(global|worldwide)\s+", "", live.strip().split("\n", 1)[0], flags=re.I), re.I)
-    name = head.group(1).strip() if head and 2 <= len(head.group(1).split()) <= 8 else market
+    way fetch_report reads one. `market` names it when neither the page's title, heading, URL nor first line does."""
+    live, page_faq, name = fetch_live_page_full(url, logger=logger)
+    name = name or _market_name_in(live.strip().split("\n", 1)[0]) or market
     return Report(
         news_id=0, name=name, subject=name, url=url, source="live",
         sections={"live_report_page": live[:_MAX_LIVE_CHARS]},

@@ -262,10 +262,12 @@ def check_cmi_url(url: str, market_name: str, logger: logging.Logger) -> dict:
     if entry is not None:
         return {"ok": True, "cmi": True, "title": entry.keyword,
                 "message": f"This is CMI's own report, {entry.keyword}. It will be used as the CMI report: its figures are not adjusted and it is linked in the article."}
-    text = read_page(url, logger)
-    if not text:
+    try:
+        title = reports.fetch_report_page(url, market_name, logger).name
+    except Exception as e:
+        logger.info(f"[external_reports] CMI page could not be read: {url}: {e!r}")
         return {"ok": False, "cmi": True, "title": "", "message": "This CMI page could not be read. Try another link."}
-    return {"ok": True, "cmi": True, "title": text.strip().split("\n", 1)[0][:120],
+    return {"ok": True, "cmi": True, "title": title,
             "message": "This is a CMI page that is not in the report list. It will be read as a CMI report: its figures are not adjusted."}
 
 

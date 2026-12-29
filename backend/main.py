@@ -574,6 +574,8 @@ def _classify_failure(exc: Exception) -> tuple[str, str]:
     if isinstance(exc, LLMError):
         if "timed out" in str(exc):
             return "llm_timeout", "The writing model took too long to respond. Please try this step again."
+        if "empty reply" in str(exc):
+            return "llm_busy", "The AI service is busy right now and sent back an empty answer. Please wait a few minutes and try this step again."
         return "llm_error", "The writing model returned an error or an unusable response. Please try this step again."
     if isinstance(exc, sqlite3.Error):
         return "database_error", "Couldn't reach the report database. Please try again shortly."
@@ -2177,6 +2179,11 @@ def _build_market_vectors() -> None:
     if config.MARKET_CHECK:
         import market_check
         market_check.start_vectors_build(log)
+    try:  # newly published CMI reports are added to the catalog while the user works
+        import catalog_sync
+        catalog_sync.start_background_sync(log)
+    except Exception:
+        log.warning("catalog sync could not start", exc_info=True)
 
 
 @app.post("/market/check")

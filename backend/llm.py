@@ -263,7 +263,15 @@ def chat_json(
                 "Check the internet connection and that the API key/balance is valid."
             ) from e
         elapsed = time.time() - t0
-        content = resp.choices[0].message.content
+        # An overloaded service can answer HTTP 200 with no answer in the body: a temporary server failure, not a bad answer.
+        choices = getattr(resp, "choices", None)
+        content = getattr(getattr(choices[0], "message", None), "content", None) if choices else None
+        if not content or not str(content).strip():
+            logger.error(f"[{call_name}] the model service sent an empty reply (attempt {attempt + 1}); asking again")
+            if attempt < retries:
+                time.sleep(min(5 * (attempt + 1), 15))
+                continue
+            raise LLMError(f"'{call_name}' call got an empty reply from the model service {attempt + 1} times (the service is busy)")
         usage = resp.usage
         prompt_tokens = getattr(usage, "prompt_tokens", 0) or 0
         completion_tokens = getattr(usage, "completion_tokens", 0) or 0
