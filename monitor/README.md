@@ -24,8 +24,9 @@ The Usage page can be narrowed by period and by person.
   someone else's build stays with its owner.
 - **Days are India days** (Asia/Kolkata, UTC+5:30), for every filter, total and chart on the page.
 - The filter is in the URL (for example `/?range=month&user=Priya`), so a view can be bookmarked or shared.
-- A document counts for the day it was **last worked on**. Money and calls count on the day they happened, so a
-  document continued the next day has cost on both days.
+- A **document** is one original article per install (same original title, ignoring case and spacing). Starting it
+  again is another *attempt*, not another document. One worked on in two days counts on both days, with each day's
+  own attempts and cost; longer periods count it once. Money and calls count on the day they happened.
 
 ## Deploy
 
@@ -103,8 +104,8 @@ The end-user agent then POSTs these events to `<MONITOR_URL>/api/ingest` (per-in
 |---|---|---|
 | `app_started` | each launch | install, name, location |
 | `name_updated` | the user typed or changed their display name | the name |
-| `run_progress` | after **every** pipeline step, including the topics step (`topics`), pass **or fail** | run id, step, and the cost/tokens **that step added** |
-| `run_completed` | each `/finalize` (ok or error) | run id, status, word count, and the cost/tokens it added |
+| `run_progress` | after **every** pipeline step, including the topics step (`topics`), pass **or fail** | run id, original title (`doc_title`), step, and the cost/tokens **that step added** |
+| `run_completed` | each `/finalize` (ok or error) | run id, original title (`doc_title`), status, word count, and the cost/tokens it added |
 
 Cost and token fields are per-event amounts, never running totals, and every event of a run shares its
 `run_id`, so a run abandoned after step 2 still shows up (as `unfinished · Step 2`, or `running · Step 3`
@@ -112,6 +113,9 @@ while its last event is under 30 minutes old), and "Regenerate draft" adds to th
 second one.
 Events are idempotent on a client-generated `event_id`, and failed sends are queued in a local outbox file and
 retried when connectivity returns.
+
+The dashboard lists **documents**, not runs: runs of one install with the same original title are one document.
+Older agent builds send no `doc_title`; the first title a run reported is used instead.
 
 **Per-document cost** comes from the proxy's log (`llm_calls`): each call is matched to a run of the same install
 by time, after correcting the PC's clock against the server's, so it includes steps the app never reported. If
@@ -134,7 +138,7 @@ if its `.env` sets `MONITOR_URL` plus `MONITOR_PROXY_TOKEN`** (mint one with
 
 Stored per event: install UUID, baked user label, app version, timestamp,
 city/region/country (from Vercel geolocation headers), and for runs: run id,
-document title, word count, ok/error, duration, USD cost, prompt/completion/cached tokens.
+document title (generated and original), word count, ok/error, duration, USD cost, prompt/completion/cached tokens.
 
 Never stored: the request IP, any document body text, prompts, LLM output text, or API keys.
 

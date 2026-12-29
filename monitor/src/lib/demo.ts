@@ -1,6 +1,7 @@
 // DEMO DATA for looking at the dashboard without a database (`npm run demo`).
 // Hard-disabled in production builds: it needs MONITOR_DEMO=1 AND NODE_ENV !== "production",
 // and `next build`/Vercel always run with NODE_ENV=production, so this can never serve fake data live.
+import { foldDocuments, type DocumentRow } from "./documents";
 import type { FailedCallRow, InstallRow, InstallSpend, LocationRow, RunRow, Selection, Stats } from "./events";
 import { inRange, istDay, type DayRange } from "./filters";
 import type { LedgerRow } from "./ledger";
@@ -55,11 +56,14 @@ function allRuns(): RunRow[] {
       // the newest run of the first two users never reached finalize: one is still going, one was abandoned
       const live = i === 0 && u === USERS[0] ? "running" : i === 0 && u === USERS[1] ? "unfinished" : null;
       const step = live === "running" ? "step3" : live === "unfinished" ? "step2" : "finalize";
+      const original = TITLES[Math.floor(rand() * TITLES.length)];
       rows.push({
         run_key: `demo-${n++}`,
         install_id: u.id,
         user_label: u.label,
-        title: TITLES[Math.floor(rand() * TITLES.length)],
+        title: live ? original : `${original} (Revised Outlook)`,
+        doc_title: original,
+        doc_key: original.toLowerCase(),
         status: live ?? (rand() > 0.93 ? "error" : "ok"),
         step,
         word_count: live ? null : Math.round(1_100 + rand() * 900),
@@ -106,13 +110,16 @@ export function demoLedger(): LedgerRow[] {
     return r;
   };
   const runs = allRuns();
+  const counted = new Set<string>();
   for (const run of runs) {
     const r = row(run.install_id, run.user_label, istDay(new Date(run.ts)));
     r.cost += run.cost_usd ?? 0;
     r.reported += run.cost_usd ?? 0;
     r.tokens += (run.prompt_tokens ?? 0) + (run.completion_tokens ?? 0);
     r.calls += 11;
-    r.runs += 1;
+    const seen = `${run.install_id}:${istDay(new Date(run.ts))}:${run.doc_key}`;
+    if (!counted.has(seen)) r.runs += 1;
+    counted.add(seen);
   }
   for (const u of USERS) {
     if (DIRECT[u.id]) {
@@ -130,8 +137,8 @@ export function demoLedger(): LedgerRow[] {
 
 export function demoRunCounts(range: DayRange): Map<string, number> {
   const out = new Map<string, number>();
-  for (const r of allRuns()) {
-    if (inRange(istDay(new Date(r.ts)), range)) out.set(r.install_id, (out.get(r.install_id) ?? 0) + 1);
+  for (const d of foldDocuments(allRuns().filter((r) => inRange(istDay(new Date(r.ts)), range)))) {
+    out.set(d.install_id, (out.get(d.install_id) ?? 0) + 1);
   }
   return out;
 }
@@ -168,13 +175,13 @@ export function demoFailedCalls(filter: Selection, limit: number): FailedCallRow
     .slice(0, limit);
 }
 
-export function demoRecentRuns(limit: number, filter: Selection): RunRow[] {
-  return allRuns()
-    .filter((r) => inRange(istDay(new Date(r.ts)), filter) && (!filter.user || r.user_label === filter.user))
-    .slice(0, limit);
+export function demoRecentRuns(limit: number, filter: Selection): DocumentRow[] {
+  const runs = allRuns().filter((r) => inRange(istDay(new Date(r.ts)), filter) && (!filter.user || r.user_label === filter.user));
+  return foldDocuments(runs).slice(0, limit);
 }
 
-export const demoUserRuns = (installId: string): RunRow[] => allRuns().filter((r) => r.install_id === installId);
+const runsOf = (installId: string): RunRow[] => allRuns().filter((r) => r.install_id === installId);
+export const demoUserRuns = (installId: string): DocumentRow[] => foldDocuments(runsOf(installId));
 export const demoUserLabel = (installId: string): string => USERS.find((u) => u.id === installId)?.label ?? "";
 export const demoUserNames = (installId: string): { current: string; previous: string } => {
   const u = USERS.find((x) => x.id === installId);
@@ -184,7 +191,7 @@ export const demoUserNames = (installId: string): { current: string; previous: s
 export function demoUserLocations(installId: string): LocationRow[] {
   const u = USERS.find((x) => x.id === installId);
   if (!u) return [];
-  const mine = demoUserRuns(installId);
+  const mine = runsOf(installId);
   const out: LocationRow[] = [{ city: u.city, region: u.region, country: u.country, visits: mine.length, last_seen: mine[0].ts }];
   if (u.country === "IN") out.push({ city: "Pune", region: "MH", country: "IN", visits: 2, last_seen: mine[mine.length - 1].ts });
   return out;

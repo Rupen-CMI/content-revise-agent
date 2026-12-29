@@ -9,6 +9,7 @@ Sends these event types:
 
 Privacy contract (keep to it):
   - only titles and metadata are sent, NEVER document body text
+    (doc_title is the uploaded document's title or filename, still a title only)
   - the ingest key is never logged (nothing here is logged at all)
   - the raw IP is not sent; the dashboard derives city-level location from Vercel headers
 
@@ -335,6 +336,7 @@ def emit_run_progress(
     prompt_tokens: int,
     completion_tokens: int,
     cached_tokens: int,
+    doc_title: str = "",
 ) -> None:
     """A step of a run finished (or failed). cost/token fields are what THIS step added, not a running
     total: the dashboard sums every event of a run, so a run that is abandoned after step 2 still shows
@@ -343,6 +345,7 @@ def emit_run_progress(
         **_base("run_progress"),
         "run_id": str(run_id)[:64],
         "title": (title or "")[:_TITLE_MAX],
+        "doc_title": (doc_title or "")[:_TITLE_MAX],
         "step": (step or "")[:_STEP_MAX],
         "duration_s": duration_s,
         "cost_usd": cost_usd,
@@ -362,11 +365,13 @@ def emit_run_completed(
     prompt_tokens: int,
     completion_tokens: int,
     cached_tokens: int,
+    doc_title: str = "",
 ) -> None:
     send({
         **_base("run_completed"),
         "run_id": str(run_id)[:64],
         "title": (title or "")[:_TITLE_MAX],
+        "doc_title": (doc_title or "")[:_TITLE_MAX],
         "word_count": word_count,
         "status": status if status in ("ok", "error") else "error",
         "duration_s": duration_s,

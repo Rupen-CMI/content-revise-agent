@@ -606,6 +606,18 @@ def _draft_word_count(sections: list[dict] | None) -> int:
     return sum(pipeline._word_count(p) for s in (sections or []) for p in (s.get("paragraphs") or []))
 
 
+def _doc_title(article, filename: str) -> str:
+    """The uploaded document's title for telemetry: the same across every run of one document. A short or
+    link-like title is shared by many documents, so the filename is added. Never raises."""
+    title = " ".join((getattr(article, "title", None) or "").split())
+    filename = filename or ""
+    if not title:
+        return filename
+    if filename and (len(title.split()) < 4 or "://" in title):
+        return f"{title[:120]} ({filename})"
+    return title
+
+
 def _emit_run_completed(run: RunState, run_token: str, status: str, started: float,
                         title: str, sections: list[dict] | None,
                         totals: dict | None = None) -> None:
@@ -620,6 +632,7 @@ def _emit_run_completed(run: RunState, run_token: str, status: str, started: flo
         telemetry.emit_run_completed(
             run_id=run_token,
             title=title or run.title or run.filename,
+            doc_title=_doc_title(run.article, run.filename),
             word_count=_draft_word_count(sections) if sections is not None else None,
             status=status,
             duration_s=round(time.time() - started, 1),
@@ -633,7 +646,7 @@ def _emit_run_completed(run: RunState, run_token: str, status: str, started: flo
 
 
 def _emit_progress(logger: logging.Logger, run_id: str, title: str, step: str, started: float,
-                   only_if_spent: bool = False) -> None:
+                   only_if_spent: bool = False, doc_title: str = "") -> None:
     """Tell the dashboard a pipeline step ended and what it cost (only the LLM calls made since the
     last report). Called for failed steps too: a step that errors out has still spent money
     (only_if_spent skips the report when not a single call was made, e.g. a step rejected by
@@ -647,6 +660,7 @@ def _emit_progress(logger: logging.Logger, run_id: str, title: str, step: str, s
         telemetry.emit_run_progress(
             run_id=run_id,
             title=title,
+            doc_title=doc_title,
             step=step,
             duration_s=round(time.time() - started, 1),
             cost_usd=totals.get("cost_usd"),
@@ -679,7 +693,8 @@ def _reports_step(step: str, *, quiet_if_free: bool = False):
                     _persist_run(token, run)
                 if run is not None:
                     _emit_progress(run.logger, token, run.title or run.article.title or run.filename, step,
-                                   run.created_at, only_if_spent=quiet_if_free or not succeeded)
+                                   run.created_at, only_if_spent=quiet_if_free or not succeeded,
+                                   doc_title=_doc_title(run.article, run.filename))
         return wrapper
     return decorate
 
@@ -1186,7 +1201,8 @@ def step1(req: Step1Request) -> dict:
     except (PipelineError, LLMError) as e:
         # no run token exists yet (it is minted below, after the LLM work), but the calls that did
         # happen were paid for, so report them under their own id
-        _emit_progress(logger, secrets.token_hex(16), title, "step1", started)
+        _emit_progress(logger, secrets.token_hex(16), title, "step1", started,
+                       doc_title=_doc_title(article, Path(req.filename).name))
         raise _pipeline_failure(logger, "Step 1", e)
 
     _prune_runs()
@@ -1199,7 +1215,7 @@ def step1(req: Step1Request) -> dict:
     )
     logger.info(f"STEP 1 DONE — run token {token[:8]}…, {len(candidates)} candidates")
     _persist_run(token, _RUNS[token])
-    _emit_progress(logger, token, title, "step1", started)
+    _emit_progress(logger, token, title, "step1", started, doc_title=_doc_title(article, Path(req.filename).name))
     return {
         "token": token,
         "run_token": token,
@@ -2857,7 +2873,8 @@ def canvas_suggest(req: CanvasSuggestRequest) -> dict:
                             req.scope, req.retry_of, run.logger)
     finally:
         # a suggestion is an LLM call: its cost reaches the dashboard like every step's (nothing is sent when none was made)
-        _emit_progress(run.logger, req.run_token, run.title or run.filename, "canvas", started, only_if_spent=True)
+        _emit_progress(run.logger, req.run_token, run.title or run.filename, "canvas", started, only_if_spent=True,
+                       doc_title=_doc_title(run.article, run.filename))
 
 
 @app.post("/canvas/source")

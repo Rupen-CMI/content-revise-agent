@@ -2,6 +2,7 @@ import { z } from "zod";
 import { costByRun, type ProxyCall, type RunEvent } from "./attribution";
 import { ensureSchema, getPool, q } from "./db";
 import * as demo from "./demo";
+import { foldDocuments, type DocumentRow } from "./documents";
 import type { DayRange } from "./filters";
 import type { LedgerRow } from "./ledger";
 import { ensureProxySchema } from "./proxy-schema";
@@ -57,6 +58,7 @@ const runCompletedSchema = z.object({
   type: z.literal("run_completed"),
   run_id: capped(64),
   title: capped(200),
+  doc_title: capped(200),
   word_count: z.number().int().min(0).max(1_000_000).nullable().optional(),
   status: z.enum(["ok", "error"]),
   duration_s: z.number().min(0).max(2_592_000).nullable().optional(),
@@ -74,6 +76,7 @@ const runProgressSchema = z.object({
   type: z.literal("run_progress"),
   run_id: capped(64),
   title: capped(200),
+  doc_title: capped(200),
   step: capped(24),
   duration_s: z.number().min(0).max(2_592_000).nullable().optional(),
   cost_usd: z.number().min(0).max(1_000_000).nullable().optional(),
@@ -165,8 +168,8 @@ export async function insertEvent(event: StoredEvent, loc: Location): Promise<bo
     `INSERT INTO events
        (event_id, type, install_id, user_label, app_version, ts, city, region, country,
         run_id, title, word_count, status, duration_s, cost_usd,
-        prompt_tokens, completion_tokens, cached_tokens, step)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+        prompt_tokens, completion_tokens, cached_tokens, step, doc_title)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
      ON CONFLICT (event_id) DO NOTHING`,
     [
       event.event_id,
@@ -188,6 +191,7 @@ export async function insertEvent(event: StoredEvent, loc: Location): Promise<bo
       run?.completion_tokens ?? null,
       run?.cached_tokens ?? null,
       event.type === "run_progress" ? event.step : completed ? "finalize" : "",
+      run?.doc_title ?? "",
     ],
   );
   return (res.rowCount ?? 0) > 0;
@@ -205,6 +209,11 @@ export async function insertEvent(event: StoredEvent, loc: Location): Promise<bo
 // the app-reported sum used where that is higher. Run token counts are still the app's own report.
 const RUN_EVENT = `type IN ('run_progress', 'run_completed')`;
 const RUN_KEY = `COALESCE(NULLIF(run_id, ''), event_id)`;
+/** A run's ORIGINAL article title (an aggregate over its events): the first one reported, as later events
+ * carry the generated title. */
+const ORIGINAL_TITLE = `COALESCE((ARRAY_AGG(doc_title ORDER BY ts) FILTER (WHERE doc_title <> ''))[1], (ARRAY_AGG(title ORDER BY ts) FILTER (WHERE title <> ''))[1], '')`;
+/** A document is one original title of one install. An untitled run is a document of its own. */
+const DOC_KEY = `COALESCE(NULLIF(btrim(lower(regexp_replace(doc_title, '[[:space:]]+', ' ', 'g'))), ''), run_key)`;
 /** A run with no completion whose last event is older than this is shown as "unfinished", not "running". */
 const RUNNING_WINDOW = `interval '30 minutes'`;
 /** An llm_calls row that did not succeed. */
@@ -293,13 +302,19 @@ export async function ledger(): Promise<LedgerRow[]> {
         LEFT JOIN people p ON p.install_id = l.install_id
        GROUP BY 1, 2, 3
     ),
+    r AS (
+      SELECT install_id, run_key, ${DOC_KEY} AS doc_key
+        FROM (SELECT install_id, ${RUN_KEY} AS run_key, ${ORIGINAL_TITLE} AS doc_title
+                FROM events WHERE ${RUN_EVENT} GROUP BY 1, 2) x
+    ),
     e AS (
       SELECT ev.install_id,
              COALESCE(p.person, '') AS person,
              (ev.ts AT TIME ZONE 'Asia/Kolkata')::date AS day,
              SUM(cost_usd) AS reported,
-             COUNT(DISTINCT ${RUN_KEY})::int AS runs
+             COUNT(DISTINCT r.doc_key)::int AS runs
         FROM events ev
+        JOIN r ON r.install_id = ev.install_id AND r.run_key = ${RUN_KEY}
         LEFT JOIN people p ON p.install_id = ev.install_id
        WHERE ${RUN_EVENT}
        GROUP BY 1, 2, 3
@@ -319,13 +334,13 @@ export async function ledger(): Promise<LedgerRow[]> {
   `);
 }
 
-/** Documents per install whose LAST event falls in the range, so a document is counted once. */
+/** Documents per install, over the runs whose LAST event falls in the range; a document is counted once. */
 export async function runCounts(range: DayRange): Promise<Map<string, number>> {
   if (demo.demoEnabled()) return demo.demoRunCounts(range);
   await ensureSchema();
   const rows = await q<{ install_id: string; runs: number }>(
-    `SELECT install_id, COUNT(*)::int AS runs
-       FROM (SELECT install_id, ${RUN_KEY} AS run_key, MAX(ts) AS last
+    `SELECT install_id, COUNT(DISTINCT ${DOC_KEY})::int AS runs
+       FROM (SELECT install_id, ${RUN_KEY} AS run_key, ${ORIGINAL_TITLE} AS doc_title, MAX(ts) AS last
                FROM events WHERE ${RUN_EVENT} GROUP BY 1, 2) x
       WHERE ${rangeSql("x.last", 1, 2)}
       GROUP BY 1`,
@@ -421,6 +436,9 @@ export interface RunRow {
   install_id: string;
   user_label: string;
   title: string;
+  /** the original article title, and the normalized form that identifies the document */
+  doc_title: string;
+  doc_key: string;
   /** ok / error once finalized; running / unfinished while it has no completion (see RUNNING_WINDOW) */
   status: RunStatus;
   /** the last pipeline step reported: step1..step4, or finalize */
@@ -440,9 +458,11 @@ export interface RunRow {
   first_ts?: number;
 }
 
+// One row per run; the limit counts documents, so every run of a listed document is returned.
 // `$where` is a fixed SQL fragment from this file (never user input); values go through parameters.
 function runRowsSql(where: string, limitParam: string, having = ""): string {
   return `
+    WITH runs AS (
     SELECT ${RUN_KEY} AS run_key,
            install_id,
            COALESCE((ARRAY_AGG(user_label ORDER BY ts DESC) FILTER (WHERE user_label <> ''))[1], '') AS user_label,
@@ -461,12 +481,18 @@ function runRowsSql(where: string, limitParam: string, having = ""): string {
            (ARRAY_AGG(region ORDER BY ts DESC))[1] AS region,
            (ARRAY_AGG(country ORDER BY ts DESC))[1] AS country,
            MAX(ts) AS ts,
-           EXTRACT(EPOCH FROM MIN(ts))::float8 AS first_ts
+           EXTRACT(EPOCH FROM MIN(ts))::float8 AS first_ts,
+           ${ORIGINAL_TITLE} AS doc_title
       FROM events
      WHERE ${RUN_EVENT}${where}
      GROUP BY 1, install_id${having}
-     ORDER BY MAX(ts) DESC
-     LIMIT ${limitParam}`;
+    ),
+    keyed AS (SELECT runs.*, ${DOC_KEY} AS doc_key FROM runs),
+    dated AS (SELECT keyed.*, MAX(ts) OVER (PARTITION BY install_id, doc_key) AS doc_ts FROM keyed),
+    ranked AS (SELECT dated.*, DENSE_RANK() OVER (ORDER BY doc_ts DESC, install_id, doc_key) AS doc_rank FROM dated)
+    SELECT * FROM ranked
+     WHERE doc_rank <= ${limitParam}
+     ORDER BY doc_rank, ts DESC`;
 }
 
 /** Sets each row's cost from the proxy's record of the calls made while that document was being worked on. */
@@ -503,7 +529,7 @@ async function withProxyCost(rows: RunRow[]): Promise<RunRow[]> {
   });
 }
 
-export async function recentRuns(limit = 30, filter: Selection = EVERYTHING): Promise<RunRow[]> {
+export async function recentRuns(limit = 30, filter: Selection = EVERYTHING): Promise<DocumentRow[]> {
   if (demo.demoEnabled()) return demo.demoRecentRuns(limit, filter);
   await ensureSchema();
   const params: unknown[] = [filter.from, filter.to];
@@ -513,13 +539,13 @@ export async function recentRuns(limit = 30, filter: Selection = EVERYTHING): Pr
     where = ` AND install_id IN (SELECT install_id FROM (${PEOPLE_SQL}) p WHERE p.person = $${params.length})`;
   }
   params.push(limit);
-  // the range is on the document's last event (HAVING): filtering single events would cut a document's cost
+  // the range is on each run's last event (HAVING): filtering single events would cut a run's cost
   const having = ` HAVING ${rangeSql("MAX(ts)", 1, 2)}`;
   const rows = await withProxyCost(await q<RunRow>(runRowsSql(where, `$${params.length}`, having), params));
-  if (rows.length === 0) return rows;
+  if (rows.length === 0) return [];
   const people = await q<{ install_id: string; person: string }>(PEOPLE_SQL);
   const person = new Map(people.map((p) => [p.install_id, p.person]));
-  return rows.map((r) => ({ ...r, user_label: person.get(r.install_id) ?? r.user_label }));
+  return foldDocuments(rows.map((r) => ({ ...r, user_label: person.get(r.install_id) ?? r.user_label })));
 }
 
 export interface DailyCost {
@@ -528,10 +554,10 @@ export interface DailyCost {
   runs: number;
 }
 
-export async function userRuns(installId: string, limit = 100): Promise<RunRow[]> {
+export async function userRuns(installId: string, limit = 100): Promise<DocumentRow[]> {
   if (demo.demoEnabled()) return demo.demoUserRuns(installId).slice(0, limit);
   await ensureSchema();
-  return withProxyCost(await q<RunRow>(runRowsSql(" AND install_id = $1", "$2"), [installId, limit]));
+  return foldDocuments(await withProxyCost(await q<RunRow>(runRowsSql(" AND install_id = $1", "$2"), [installId, limit])));
 }
 
 export interface LocationRow {

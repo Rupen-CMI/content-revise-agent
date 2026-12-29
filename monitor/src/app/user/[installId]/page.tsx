@@ -13,8 +13,8 @@ import {
   type InstallNames,
   type InstallSpend,
   type LocationRow,
-  type RunRow,
 } from "@/lib/events";
+import type { DocumentRow } from "@/lib/documents";
 import { fmtCost, fmtDuration, fmtLocation, fmtRunStatus, fmtTime, fmtTokens } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
@@ -29,7 +29,7 @@ export default async function UserPage({
   const ctx = await getMoney();
   const { money } = ctx;
 
-  let runs: RunRow[] = [];
+  let runs: DocumentRow[] = [];
   let locations: LocationRow[] = [];
   let label = "";
   let names: InstallNames = { current: "", previous: "" };
@@ -67,7 +67,7 @@ export default async function UserPage({
             <p className="sub">
               {names.previous ? <>Previously “{names.previous}” · </> : null}
               {label && names.current && label !== names.current ? <>Issued to {label} · </> : null}
-              {runs.length === 100 ? "latest 100 runs" : `${runs.length} run${runs.length === 1 ? "" : "s"}`} ·{" "}
+              {runs.length === 100 ? "latest 100 documents" : `${runs.length} document${runs.length === 1 ? "" : "s"}`} ·{" "}
               {fmtCost(spend.total_cost, money)} total ·{" "}
               {fmtTokens(spend.total_tokens)} tokens
               {spend.direct_cost > 0 ? <> · {fmtCost(spend.direct_cost, money)} direct</> : null}
@@ -79,13 +79,14 @@ export default async function UserPage({
           </div>
 
           <section className="section">
-            <h2>Run history</h2>
+            <h2>Documents</h2>
             <div className="table-wrap">
               <table>
                 <thead>
                   <tr>
                     <th>Title</th>
                     <th>Status</th>
+                    <th className="num">Attempts</th>
                     <th className="num">Words</th>
                     <th className="num">Cost</th>
                     <th className="num">Time</th>
@@ -95,13 +96,17 @@ export default async function UserPage({
                 </thead>
                 <tbody>
                   {runs.map((r) => (
-                    <tr key={r.run_key}>
-                      <td className="wrap">{r.title || "(untitled)"}</td>
+                    <tr key={r.doc_key}>
+                      <td className="wrap">
+                        {r.doc_title || r.title || "(untitled)"}
+                        {r.title && r.title !== r.doc_title ? <small className="sub-line">→ {r.title}</small> : null}
+                      </td>
                       <td>
                         <span className={`badge ${fmtRunStatus(r.status, r.step).cls}`}>
                           {fmtRunStatus(r.status, r.step).text}
                         </span>
                       </td>
+                      <td className="num">{r.attempts}</td>
                       <td className="num dim">{r.word_count ?? "—"}</td>
                       <td className="num">{fmtCost(r.cost_usd, money)}</td>
                       <td className="num dim">{fmtDuration(r.duration_s)}</td>
@@ -111,7 +116,7 @@ export default async function UserPage({
                   ))}
                   {runs.length === 0 && (
                     <tr>
-                      <td colSpan={7} className="muted">No runs for this install yet.</td>
+                      <td colSpan={8} className="muted">No documents for this install yet.</td>
                     </tr>
                   )}
                 </tbody>

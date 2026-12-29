@@ -147,6 +147,15 @@ describe("POST /api/ingest", () => {
       expect(stored).toMatchObject({ type: "run_progress", run_id: "run-abc", step: "step2", cost_usd: 0.0123, prompt_tokens: 15000 });
     });
 
+    it("accepts events with and without doc_title (older builds omit it)", async () => {
+      expect((await call(PROGRESS, AUTH)).status).toBe(202);
+      expect(events.insertEvent.mock.calls[0][0].doc_title).toBe("");
+      expect((await call({ ...PROGRESS, doc_title: " Original " }, AUTH)).status).toBe(202);
+      expect(events.insertEvent.mock.calls[1][0].doc_title).toBe("Original");
+      expect((await call({ ...EVENT, doc_title: "d".repeat(500) }, AUTH)).status).toBe(202);
+      expect(events.insertEvent.mock.calls[2][0].doc_title.length).toBe(200);
+    });
+
     it("takes the user label from the token, like every other event", async () => {
       await call({ ...PROGRESS, user_label: "Forged" }, AUTH);
       expect(events.insertEvent.mock.calls[0][0].user_label).toBe("Priya");

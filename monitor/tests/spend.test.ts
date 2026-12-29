@@ -30,6 +30,13 @@ describe("money totals come from llm_calls", () => {
     expect(proxy.ensureProxySchema).toHaveBeenCalled();
   });
 
+  it("ledger counts distinct documents, keyed per run over all its events", async () => {
+    await ledger();
+    expect(sql()).toContain("COUNT(DISTINCT r.doc_key)::int AS runs");
+    expect(sql()).toContain("JOIN r ON r.install_id = ev.install_id AND r.run_key = COALESCE(NULLIF(run_id, ''), event_id)");
+    expect(sql()).toContain("ARRAY_AGG(doc_title ORDER BY ts) FILTER (WHERE doc_title <> '')");
+  });
+
   it("listInstalls names the person by the most-used label", async () => {
     await listInstalls();
     expect(sql()).toContain("mode() WITHIN GROUP (ORDER BY user_label) AS person");
@@ -57,11 +64,13 @@ describe("filtered queries", () => {
   const values = [filter.from, filter.to, filter.user];
   const noValuesInSql = () => values.forEach((v) => expect(sql()).not.toContain(v));
 
-  it("recentRuns filters whole documents with HAVING and parameters", async () => {
+  it("recentRuns filters whole runs with HAVING and parameters, and limits documents", async () => {
     await recentRuns(100, filter);
     expect(sql()).toMatch(/GROUP BY 1, install_id HAVING \(\$1::date IS NULL OR MAX\(ts\) >=/);
     expect(sql()).toContain("WHERE p.person = $3");
-    expect(sql()).toContain("LIMIT $4");
+    expect(sql()).toContain("MAX(ts) OVER (PARTITION BY install_id, doc_key) AS doc_ts");
+    expect(sql()).toContain("DENSE_RANK() OVER (ORDER BY doc_ts DESC, install_id, doc_key)");
+    expect(sql()).toContain("WHERE doc_rank <= $4 ORDER BY doc_rank, ts DESC");
     noValuesInSql();
     expect(db.q.mock.calls[0][1]).toEqual([...values, 100]);
   });
@@ -79,10 +88,11 @@ describe("filtered queries", () => {
     expect(db.q.mock.calls[0][1]).toEqual([...values, 50]);
   });
 
-  it("runCounts uses each document's last event", async () => {
+  it("runCounts counts distinct documents by each run's last event", async () => {
     db.q.mockResolvedValue([{ install_id: "a", runs: 2 }]);
     expect(await runCounts(filter)).toEqual(new Map([["a", 2]]));
     expect(sql()).toContain("MAX(ts) AS last");
+    expect(sql()).toContain("COUNT(DISTINCT COALESCE(NULLIF(btrim(lower(regexp_replace(doc_title, '[[:space:]]+', ' ', 'g'))), ''), run_key))");
     expect(db.q.mock.calls[0][1]).toEqual([filter.from, filter.to]);
   });
 });

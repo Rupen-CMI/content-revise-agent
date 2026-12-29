@@ -26,11 +26,13 @@ CREATE TABLE IF NOT EXISTS events (
     completion_tokens   BIGINT,
     cached_tokens       BIGINT,
     step                TEXT NOT NULL DEFAULT '',  -- run_progress: step1..step4; run_completed: finalize
+    doc_title           TEXT NOT NULL DEFAULT '',  -- the ORIGINAL article title; '' from older agent builds
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 -- Upgrade path for a database created before run_progress existed (CREATE TABLE IF NOT EXISTS skips it).
 ALTER TABLE events ADD COLUMN IF NOT EXISTS step TEXT NOT NULL DEFAULT '';
+ALTER TABLE events ADD COLUMN IF NOT EXISTS doc_title TEXT NOT NULL DEFAULT '';
 DO $$ BEGIN
   IF EXISTS (SELECT 1 FROM pg_constraint
               WHERE conrelid = 'events'::regclass AND conname = 'events_type_check'

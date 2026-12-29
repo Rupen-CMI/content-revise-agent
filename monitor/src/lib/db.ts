@@ -23,9 +23,11 @@ CREATE TABLE IF NOT EXISTS events (
     completion_tokens   BIGINT,
     cached_tokens       BIGINT,
     step                TEXT NOT NULL DEFAULT '',
+    doc_title           TEXT NOT NULL DEFAULT '',
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE events ADD COLUMN IF NOT EXISTS step TEXT NOT NULL DEFAULT '';
+ALTER TABLE events ADD COLUMN IF NOT EXISTS doc_title TEXT NOT NULL DEFAULT '';
 DO $$ BEGIN
   IF EXISTS (SELECT 1 FROM pg_constraint
               WHERE conrelid = 'events'::regclass AND conname = 'events_type_check'

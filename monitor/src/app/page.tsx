@@ -21,6 +21,7 @@ import {
   type RunRow,
   type Stats,
 } from "@/lib/events";
+import type { DocumentRow } from "@/lib/documents";
 import {
   fmtCost,
   fmtCostShort,
@@ -100,7 +101,7 @@ export default async function DashboardPage({
   let people: string[] = [];
   let stats: Stats | undefined;
   let rows: LedgerRow[] = [];
-  let runs: RunRow[] = [];
+  let runs: DocumentRow[] = [];
   let counts = new Map<string, number>();
   let failures: FailedCallRow[] = [];
   let limit = 30;
@@ -306,6 +307,7 @@ export default async function DashboardPage({
                     <th>Title</th>
                     <th>User</th>
                     <th>Status</th>
+                    <th className="num">Attempts</th>
                     <th className="num">Cost</th>
                     <th className="num">Time taken</th>
                     <th>Last worked on</th>
@@ -313,15 +315,16 @@ export default async function DashboardPage({
                 </thead>
                 <tbody>
                   {runs.map((r) => (
-                    <tr key={`${r.install_id}:${r.run_key}`}>
+                    <tr key={`${r.install_id}:${r.doc_key}`}>
                       <td className="wrap">
                         <Link
                           className="clamp"
-                          title={r.title || "(untitled)"}
+                          title={r.doc_title || r.title || "(untitled)"}
                           href={`/user/${encodeURIComponent(r.install_id)}`}
                         >
-                          {r.title || "(untitled)"}
+                          {r.doc_title || r.title || "(untitled)"}
                         </Link>
+                        {r.title && r.title !== r.doc_title ? <small className="sub-line">→ {r.title}</small> : null}
                       </td>
                       <td>{r.user_label || "(unlabeled)"}</td>
                       <td>
@@ -329,6 +332,7 @@ export default async function DashboardPage({
                           {statusText(r.status, r.step)}
                         </span>
                       </td>
+                      <td className="num">{fmtCount(r.attempts)}</td>
                       <td className="num">{fmtCost(r.cost_usd, money)}</td>
                       <td className="num dim">{fmtDuration(r.duration_s)}</td>
                       <td className="dim" title={fmtTime(r.ts)}>{fmtWhen(r.ts, now)}</td>
@@ -336,7 +340,7 @@ export default async function DashboardPage({
                   ))}
                   {runs.length === 0 && (
                     <tr>
-                      <td colSpan={6} className="muted">{filtered ? "No documents in this period." : "Nothing yet."}</td>
+                      <td colSpan={7} className="muted">{filtered ? "No documents in this period." : "Nothing yet."}</td>
                     </tr>
                   )}
                 </tbody>
@@ -390,7 +394,14 @@ export default async function DashboardPage({
                 A document&apos;s cost is matched to the proxy&apos;s record by user and time, so it includes steps the
                 app never reported.
               </li>
-              <li>A document is listed under the day it was last worked on.</li>
+              <li>
+                A document is one original article per user. Starting it again counts as another attempt, not another
+                document.
+              </li>
+              <li>
+                A document worked on in two days counts on both days, with each day&apos;s own attempts and cost; longer
+                periods count it once.
+              </li>
               <li>Days are India time.</li>
             </ul>
           </details>

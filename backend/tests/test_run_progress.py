@@ -103,6 +103,31 @@ def test_emit_run_progress_caps_free_text(sent):
     assert ev["cost_usd"] is None
 
 
+def test_emit_run_progress_doc_title_is_sent_and_capped(sent):
+    telemetry.emit_run_progress("run1", "New title", "step2", None, None, 0, 0, 0, doc_title="d" * 999)
+    telemetry.emit_run_progress("run1", "New title", "step2", None, None, 0, 0, 0)
+    assert [e["doc_title"] for e in sent] == ["d" * 200, ""]
+
+
+# ---------------------------------------------------------------- main._doc_title
+
+@pytest.mark.parametrize("title, filename, expected", [
+    ("How  to choose\na heat pump", "f.docx", "How to choose a heat pump"),
+    ("Meta Description", "f.docx", "Meta Description (f.docx)"),
+    ("Images: see the https://x.test/a link", "f.docx", "Images: see the https://x.test/a link (f.docx)"),
+    ("", "f.docx", "f.docx"),
+    (None, "", ""),
+])
+def test_doc_title_cases(title, filename, expected):
+    assert main._doc_title(SimpleNamespace(title=title), filename) == expected
+
+
+def test_doc_title_without_article_and_long_link_title_keeps_the_filename():
+    assert main._doc_title(None, "f.docx") == "f.docx"
+    long = main._doc_title(SimpleNamespace(title="https://" + "a" * 300), "f.docx")
+    assert long.endswith(" (f.docx)") and len(long) <= 200
+
+
 # ---------------------------------------------------------------- main._reports_step
 
 def _fake_run(run_id: int):
@@ -130,6 +155,21 @@ def test_step_success_reports_the_cost_it_incurred(progress):
     assert (ev["type"], ev["step"], ev["run_id"], ev["title"]) == ("run_progress", "step2", "tok", "Article T")
     assert ev["cost_usd"] == 0.0012 and ev["prompt_tokens"] == 800
     llm.run_cost_summary(run.logger)
+
+
+def test_step_event_keeps_the_original_document_title(progress):
+    run = _fake_run(5209)
+    run.article = SimpleNamespace(title="The original uploaded article title")
+    run.title = "A different generated title"
+    main._RUNS["tok"] = run
+
+    @main._reports_step("step4")
+    def step(req):
+        return 1
+
+    step(SimpleNamespace(run_token="tok"))
+    (ev,) = progress
+    assert (ev["title"], ev["doc_title"]) == ("A different generated title", "The original uploaded article title")
 
 
 def test_step_failure_after_spending_still_reports_and_reraises(progress):
