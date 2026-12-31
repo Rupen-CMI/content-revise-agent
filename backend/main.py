@@ -79,6 +79,7 @@ import evidence_call
 import external_reports
 import facts
 import faqs
+import forecast_period
 import freshness
 import keyword_research
 import llm
@@ -1412,6 +1413,7 @@ def _build_reports(
     # R3: a CMI report is the only source — no figure gap search, no figure backing. A headline figure the
     # report itself does not state stays a gap (the article states no figure for it). Only the non-CMI web
     # fill above (fill_headline_from_web) may add outside figures.
+    warnings += forecast_period.roll_forward(fs, run.logger)
     hosts_used = sorted({external_reports.host_of(s["url"]) for s in fs.get("sources") or [] if s.get("kind") != "cmi" and s.get("url")})
     return {"report": report, "fact_sheet": fs, "report_mode": mode, "warnings": warnings,
             "covers_market": ", ".join(covered) if covered else market, "host": ", ".join(hosts_used)}

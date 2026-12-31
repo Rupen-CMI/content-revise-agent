@@ -23,6 +23,9 @@ WRITE_REASONING_EFFORT = os.getenv("WRITE_REASONING_EFFORT", "low").strip().lowe
 # The thinking write gets this long before it is dropped and the write is asked again with thinking off. Kept below the
 # usage proxy's 290 s upstream limit so the client gives up first; DeepSeek is slower at busy hours and a long think can pass 5 min.
 WRITE_THINK_TIMEOUT_S = float(os.getenv("WRITE_THINK_TIMEOUT_S", "270"))
+# The forecast period every article states; report figures for other years are moved to it (forecast_period.py).
+FORECAST_START = int(os.getenv("FORECAST_START", "2027"))
+FORECAST_END = int(os.getenv("FORECAST_END", "2034"))
 # Step 1 web-checks that each market name the LLM proposes is one research firms really publish; set CMI_MARKET_CHECK=0 to skip.
 MARKET_CHECK = os.getenv("CMI_MARKET_CHECK", "1") != "0"
 

@@ -1773,6 +1773,11 @@ function fsSourceHtml(fs, entry) {
   return fs.report_mode === "external" ? escapeHtml((fs.external || {}).name || "competitor report") : "CMI report";
 }
 
+// What the report itself states for a figure that was moved to the article's forecast period.
+function fsReportStates(e) {
+  return `Report states: ${escapeHtml(e.report_value || "")}${e.report_when ? ` (${escapeHtml(e.report_when)})` : ""}`;
+}
+
 function factSheetViewHtml(fs, kind, compact = false) {
   const competitor = kind === "competitor" && !fs.built_by_editor;   // an own sheet has no original to compare with
   const cols = competitor ? 4 : 3;
@@ -1810,8 +1815,10 @@ function factSheetViewHtml(fs, kind, compact = false) {
     if (!e || !e.value) { rows.push(gapRow(label)); continue; }
     const when = e.when ? ` <span class="option-caption">(${whenLabel} ${escapeHtml(e.when)})</span>` : "";
     const agentValue = e.agent_value ? `${e.agent_value}${e.agent_when ? ` (${e.agent_when})` : ""}` : "";
-    rows.push(row(label, `<strong>${escapeHtml(e.value)}</strong>${when}${badge(e)}${e.stale ? ' <span class="fs-note">(older figure)</span>' : ""}${agent(agentValue)}`,
-      e.original_value ? `${escapeHtml(e.original_value)}${when}` : "", fsSourceHtml(fs, e)));
+    const origWhen = e.rolled ? (e.report_when ? ` <span class="option-caption">(${whenLabel} ${escapeHtml(e.report_when)})</span>` : "") : when;
+    const states = !competitor && e.rolled && (key !== "cagr" || e.value !== e.report_value || e.when !== e.report_when) ? fsReportStates(e) : "";
+    rows.push(row(label, `<strong>${escapeHtml(e.value)}</strong>${when}${badge(e)}${e.stale ? ' <span class="fs-note">(older figure)</span>' : ""}${states ? `<div class="fs-agent">${states}</div>` : ""}${agent(agentValue)}`,
+      e.original_value ? `${escapeHtml(e.original_value)}${origWhen}` : "", fsSourceHtml(fs, e)));
   }
   if (fs.figure_source) {
     const f = fs.figure_source;
@@ -1923,7 +1930,9 @@ function factSheetEditHtml(d, fs, kind, compact = false) {
   for (const [key, label, whenLabel] of FS_HEADLINES) {
     const e = fs[key];
     const note = kind === "competitor" && e && e.original_value ? `<div class="fs-hint">Competitor original: ${escapeHtml(e.original_value)} &middot; adjusted: ${escapeHtml(e.value)}</div>` : "";
-    out.push(`<div class="fs-edit-row"><label class="fs-edit-label">${label}</label>${inp(`${key}.value`, d[key].value, gapHint)}${inp(`${key}.when`, d[key].when, whenLabel)}</div>${note}`);
+    const states = kind !== "competitor" && e && e.rolled && (key !== "cagr" || e.value !== e.report_value || e.when !== e.report_when)
+      ? `<div class="fs-hint">${fsReportStates(e)}</div>` : "";
+    out.push(`<div class="fs-edit-row"><label class="fs-edit-label">${label}</label>${inp(`${key}.value`, d[key].value, gapHint)}${inp(`${key}.when`, d[key].when, whenLabel)}</div>${note}${states}`);
   }
   out.push(`</section>`);
   if (!compact) out.push(`<section class="fs-edit-group"><h4>Segmentation</h4>`);

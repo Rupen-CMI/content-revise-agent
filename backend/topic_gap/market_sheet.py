@@ -6,6 +6,7 @@ from datetime import date
 import config
 import facts
 import external_reports
+import forecast_period
 
 _AMOUNT = re.compile(r"(?:usd|us\$|\$|€|£)\s?\d[\d.,]*\s?(?:million|billion|trillion|mn|bn)\b|\d[\d.,]*\s?(?:million|billion|trillion)\s+(?:usd|us dollars|dollars)", re.I)
 _RATE = re.compile(r"\bcagr\b|compound annual growth", re.I)
@@ -74,6 +75,7 @@ def build(market: str, rival_pages: list[dict], relations: dict[str, str], logge
         warnings.append("No competitor report page or web page states this market's size, forecast or growth rate. Enter them yourself if you have them; without them the post has no market paragraph.")
     elif fs.get("sources") and not filled:
         warnings.insert(0, "These figures come from competitor reports and were adjusted by 3-5%. They are written without naming any firm. Verify them before continuing.")
+    warnings += forecast_period.roll_forward(fs, logger)
     fs["warnings"] = warnings
     logger.info(f"[market-sheet] {market}: gaps {fs['gaps'] or 'none'}, {len(fs['drivers'])} driver(s), sources {[s.get('url') for s in fs.get('sources') or []]}")
     return fs
