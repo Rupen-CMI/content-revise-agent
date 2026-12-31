@@ -11,6 +11,7 @@ import llm
 import market_names
 import prompt_rules
 import prompts
+import sentsplit
 import writer
 from topic_gap import keywords
 
@@ -183,7 +184,9 @@ def build_prompt(market_name, report, inp, topics, sponsor, today=None, growth=N
     growth_facts = [i for i in items if i.get("topic") == "why"]
     labels = list((growth or {}).get("reasons") or [])
     has_snapshot = _has_snapshot(inp)
-    credit = "credited to CMI" if linked else "stated plainly, with no report, firm or source named"
+    credit = ("given as CMI's own estimates (CMI is the subject and \"estimates\" is the verb for the market size; never write that "
+              "a report values, states or shows them)") if linked else "stated plainly, with no report, firm or source named"
+    credit += "; the size and the forecast are written in the present or future tense, never the past tense"
     facts_label = "CMI report facts" if linked else "Market facts"
     facts_ref = "the CMI report facts" if linked else "the market facts"
     backed = []
@@ -305,6 +308,52 @@ def _paras(block) -> list[str]:
     return [p for p in ((block or {}).get("paragraphs") or []) if isinstance(p, str) and p.strip()]
 
 
+_CMI = r"(?P<name>CMI|Coherent Market Insights)(?:['’]s)?"
+_WORK = r"(?:\s+(?:own|latest|market))*\s+(?:report|research|analysis|data)"
+_CREDIT_RE = re.compile(
+    rf"(?P<lead>\baccording to\s+){_CMI}(?:{_WORK}\b|(?=,))"
+    rf"|(?:\bthe\s+(?=(?:CMI|Coherent Market Insights)(?:['’]s)?{_WORK}))?\b{_CMI.replace('<name>', '<subject>')}(?:{_WORK})?"
+    r"\s+(?:values|sizes|puts|places|pegs|measures|assesses|shows|states|reports|finds|says|indicates|estimates|projects)\b",
+    re.I)
+_MARKER_RE = re.compile(r"(\[\[.*?\]\])")
+
+
+def _estimates_credit(m: re.Match) -> str:
+    return f"{m['lead'] or ''}{m['name'] or m['subject']} estimates"
+
+
+def _credit_sentence(sentence: str) -> str:
+    parts = _MARKER_RE.split(sentence)
+    for k in range(0, len(parts), 2):
+        parts[k], n = _CREDIT_RE.subn(_estimates_credit, parts[k], count=1)
+        if n:
+            break
+    return "".join(parts)
+
+
+def as_estimates(paragraphs: list[str], figures: list[str]) -> list[str]:
+    """In sentences stating the size or forecast figure, CMI "estimates" it: the rolled-forward figures are not printed in the report."""
+    if not figures:
+        return list(paragraphs)
+    has_figure = re.compile(r"(?<!\d)(?<!\d[.,])(?:" + "|".join(map(re.escape, figures)) + r")(?![.,]?\d)")
+    out = []
+    for p in paragraphs:
+        pieces = re.split(f"({sentsplit.BOUNDARY})", p)
+        out.append("".join(_credit_sentence(x) if has_figure.search(x) else x for x in pieces))
+    return out
+
+
+def _estimate_figures(inp) -> list[str]:
+    found = []
+    for i in inp.items.values():
+        if i.get("kind") in ("size", "forecast"):
+            value = re.sub(r"\([^)]*\)", "", str(i.get("text") or "").partition(":")[2])
+            m = re.search(r"\d+(?:,\d+)*(?:\.\d+)?", value)
+            if m:
+                found.append(m.group())
+    return found
+
+
 TITLE_FIX_SYSTEM = ("You write the title of a market research blog post for Coherent Market Insights (CMI). "
                     "You return JSON only, in exactly the shape the prompt gives.")
 
@@ -379,7 +428,13 @@ def run_write(market_name, report, inp, topics, sponsor, logger, growth=None, ar
     if not has_snapshot:
         logger.info("[write_topics] no snapshot block (no report facts)")
     else:
-        add("snapshot", snap.get("heading"), ["report_context"], _paras(snap), snap.get("facts"))
+        paragraphs = _paras(snap)
+        if getattr(inp, "link_report", True):
+            fixed = as_estimates(paragraphs, _estimate_figures(inp))
+            if fixed != paragraphs:
+                logger.info("[write_topics] snapshot: the size/forecast figures are now given as CMI's estimates")
+            paragraphs = fixed
+        add("snapshot", snap.get("heading"), ["report_context"], paragraphs, snap.get("facts"))
     by_id = {str(b.get("id")): b for b in (written.get("topics") or []) if isinstance(b, dict)}
     for t in topics:
         b = by_id.get(str(t["id"])) or {}

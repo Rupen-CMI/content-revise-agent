@@ -40,7 +40,7 @@ _RULES: dict[str, tuple[str, str, str]] = {
         "with few facts stays short. The \"Purpose\" line and the transition's \"It must do\" line are notes on what the reader learns: never a source of facts and never text to copy; write those ideas in your own sentences. Never mention the "
         "writing process or its material (\"the facts\", \"the evidence\", \"the sources\", \"the plan\", what a fact shows, what is missing or not found). Leave out what you cannot support, silently.")),
     "credit": ("FACTS AND SOURCES", "SOURCE POLICY", (
-        "Name CMI (\"CMI\", \"CMI's report\") only for facts marked (CMI report). Name a public regulatory or official-statistics body "
+        "Name CMI (\"CMI\", never \"CMI's report\") only for facts marked (CMI report). Name a public regulatory or official-statistics body "
         "only for a fact marked \"source to name: <name>\", and only that name. Name no other source: no outlet, news site, research firm, "
         "association, consultancy, data provider, website or survey brand. Never write \"according to\", \"reported by\", \"data from\" "
         "or \"a ... survey\" with an outside name. A company or body may appear as the actor of its own development; that is not naming a source. Date a news item by when its fact says the event happened.A fact with no named source is stated plainly "
