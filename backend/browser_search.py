@@ -114,7 +114,8 @@ def _work() -> None:
                     last = time.monotonic()
             except Exception as e:
                 fut.set_exception(e)
-                if not isinstance(e, _Challenged):
+                page_load = "net::ERR_" in str(e) or type(e).__name__ == "TimeoutError"   # the browser itself is fine
+                if not isinstance(e, _Challenged) and not page_load:
                     # a closed or crashed browser must not fail every later search: start a fresh one next time
                     _close(ctx, None)
                     ctx = page = None
@@ -181,7 +182,8 @@ def search(query: str, logger: logging.Logger) -> list[search_mod.SearchHit] | N
         return None
     except Exception as e:
         fut.cancel()
-        logger.info(f"[bing browser] {query!r}: {type(e).__name__}")
+        line = (str(e).splitlines() or [""])[0][:200]
+        logger.info(f"[bing browser] {query!r}: {type(e).__name__}: {line}")
         return None
     hits = []
     for row in rows:

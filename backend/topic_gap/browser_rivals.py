@@ -1,14 +1,18 @@
 """Finds report pages on the rival sites that block plain fetches, using a small Edge window in the bottom-right corner of the screen (no Google)."""
 import json
+import logging
 import random
 import re
 import threading
 import time
 from collections import deque
+from pathlib import Path
 from urllib.parse import urlparse
 
 import config
 from topic_gap import mining, sitemaps
+
+log = logging.getLogger(__name__)
 
 SITEMAP_HOSTS = ("marketsandmarkets", "grandviewresearch")
 SEARCH_HOSTS = ("fortunebusinessinsights", "businessresearchinsights")
@@ -36,14 +40,49 @@ def _corner_args() -> list[str]:
         return ["--window-size=420,320", "--window-position=0,0"]
 
 
-def _launch(pw, profile=None):
-    err = None
-    for ch in ("msedge", "chrome"):
+_PROFILE_FILES = ("Local State", "Default/Preferences", "Default/Secure Preferences")
+_IN_USE_MARKS = ("existing browser session", "ProcessSingleton")
+_working_channel = None   # the browser that last started in this process
+
+
+def _readable(folder) -> bool:
+    for name in _PROFILE_FILES:
+        p = Path(folder) / name
         try:
-            return pw.chromium.launch_persistent_context(
-                str(profile or PROFILE), channel=ch, headless=False, no_viewport=True, args=_corner_args())
-        except Exception as e:
-            err = e
+            if p.exists():
+                with open(p, "r+b"):
+                    pass
+        except OSError:
+            return False
+    return True
+
+
+def _launch(pw, profile=None):
+    global _working_channel
+    base = Path(profile or PROFILE)
+    err = None
+    for ch in sorted(("msedge", "chrome"), key=lambda c: c != _working_channel):
+        # each browser has its own folder: one must never open the other's profile
+        first = base if ch == "msedge" else base.with_name(base.name + "_chrome")
+        folders = []
+        for folder in (first, first.with_name(first.name + "_2"), first.with_name(first.name + "_3")):
+            if _readable(folder):
+                folders.append(folder)
+            else:
+                log.warning(f"[browser] profile folder {folder.name} is locked or unreadable; skipped")
+        for folder in folders or [first]:
+            try:
+                # --noerrdialogs: a browser error dialog must never reach the user; failures are in the log
+                ctx = pw.chromium.launch_persistent_context(
+                    str(folder), channel=ch, headless=False, no_viewport=True, args=_corner_args() + ["--noerrdialogs"])
+                _working_channel = ch
+                return ctx
+            except Exception as e:
+                err = e
+                line = (str(e).splitlines() or [""])[0][:300]
+                log.warning(f"[browser] {ch} did not start on {folder.name}: {type(e).__name__}: {line}")
+                if not any(m in str(e) for m in _IN_USE_MARKS):
+                    break
     raise err
 
 
